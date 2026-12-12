@@ -519,6 +519,18 @@ run while its local client is running, because a quiet client says nothing about
 the remote task. `dispatch kill` stops only the local client and marks the run
 `aborted`. Cancel the task in Codex Cloud.
 
+If herdr is running, Dispatch also opens an unfocused pane for each cloud
+turn. `dispatch status` shows its pane ID. The pane shows progress and Codex
+messages, not the brief, shell commands or raw tool output. Treat the messages
+as private. Close the pane without stopping the task, or pin `headless` to
+skip the pane.
+
+If you publish a PR after the task finishes, run
+`dispatch link-pr <run-id> https://github.com/owner/repo/pull/123` on the
+launch host. The link appears in the waiting pane and in `dispatch status`.
+Dispatch does not open the PR or guess which branch it came from. If there
+is no PR, press Ctrl+C to stop waiting or close the workspace.
+
 `dispatch init --preset <name>` writes this file from a preset: `balanced` (the
 default, one vendor per role), `openai-only`, `anthropic-only`, `all-genius`
 (one lane in every slot), and `pi-only` (a template whose lanes name no model
