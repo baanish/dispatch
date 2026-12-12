@@ -162,6 +162,19 @@ class CodexDriver(Driver):
         nowhere else; passing any of them to the interactive form is an error
         rather than a no-op.
         """
+        if lane.cloud_env:
+            argv = ["codex", "exec"]
+            if resume_session:
+                argv.append("resume")
+            else:
+                argv += ["--env", lane.cloud_env, "-m", lane.model]
+            argv += ["--cloud", "--json"]
+            if out_path:
+                argv += ["-o", str(out_path)]
+            argv.append("--")
+            if resume_session:
+                argv.append(validate_session_id(resume_session))
+            return argv + [prompt_text]
         if resume_session:
             return self.headless_resume_argv(lane, opts, prompt_text, out_path,
                                              resume_session)
@@ -210,6 +223,12 @@ class CodexDriver(Driver):
         return argv + ["--", validate_session_id(session_id), prompt_text]
 
     def validate_options(self, lane, opts):
+        if lane.cloud_env:
+            if not opts.write:
+                raise DispatchError("Codex Cloud cannot enforce read-only; add --write")
+            if opts.net or opts.add_dirs or opts.schema or opts.image:
+                raise DispatchError(
+                    "Codex Cloud does not support --net, --add-dir, --schema or --image")
         if opts.net and not opts.write:
             raise DispatchError(
                 "--net grants network inside the write sandbox; add --write")

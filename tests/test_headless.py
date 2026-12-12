@@ -427,6 +427,52 @@ class TestHeadlessPi(HeadlessTestCase):
                          str(Path(rec["dir"]) / "out.md"))
 
 
+class TestHeadlessCloud(HeadlessTestCase):
+    """A Codex Cloud lane: the task runs remotely, launched by `codex exec --cloud`."""
+
+    ENV = "test-environment"
+
+    def setUp(self):
+        super().setUp()
+        # No pinned substrate: herdr is reachable, and the lane must still pick headless.
+        del os.environ["DISPATCH_SUBSTRATE"]
+        previous = lanes.set_lane_table(
+            {**lanes.DEFAULT_LANE_TABLE,
+             "cloud": lanes.LaneSpec("codex", "some-model", ("default",),
+                                     cloud_env=self.ENV)})
+        self.addCleanup(lanes.set_lane_table, previous)
+
+    def test_a_cloud_run_carries_the_brief_itself_and_continue_resumes_its_thread(self):
+        os.environ["FAKE_CLI_MESSAGE"] = "codex resume 11111111-2222-3333-4444-555555555555"
+        rec, code, _ = self.headless_run("cloud@default", "--write")
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertEqual(rec["substrate"], "headless")
+        self.assertEqual(rec["state"], "done", rec.get("error"))
+        argv = rec["argv"]
+        self.assertEqual(argv[:4], ["codex", "exec", "--env", self.ENV])
+        self.assertIn("--cloud", argv)
+        self.assertNotIn("-s", argv)
+        self.assertNotIn("-c", argv)
+        # The cloud machine cannot read a local brief path.
+        self.assertIn(self.brief.read_text(encoding="utf-8"), argv[-1])
+        self.assertNotIn(str(Path(rec["dir"]) / "brief.md"), argv[-1])
+        self.assertEqual(rec["session_id"], "00000000-1111-2222-3333-444444444444")
+
+        code, _ = self.capture_stdout("continue", rec["id"], "now do the rest")
+        self.assertEqual(code, cli.EXIT_OK)
+        child = self.records_of_kind("continue")[0]
+        self.assertEqual(child["argv"][:3], ["codex", "exec", "resume"])
+        self.assertNotIn("--env", child["argv"])
+        self.assertEqual(child["argv"][-2], rec["session_id"])
+        self.assertEqual(child["state"], "done", child.get("error"))
+
+    def test_a_cloud_run_without_write_is_refused(self):
+        code, err = self.capture_stderr("run", "cloud@default", str(self.brief))
+        self.assertNotEqual(code, cli.EXIT_OK)
+        self.assertIn("--write", err)
+        self.assertEqual(records.all_records(), [])
+
+
 class TestHeadlessContinue(HeadlessTestCase):
     def test_continue_resumes_in_the_headless_form(self):
         """There is no session to reopen, so `continue` is the one-shot form
