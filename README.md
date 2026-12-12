@@ -471,6 +471,23 @@ high = "work meant to be merged"   # replaces the standing line for that slot
 lanes replace the built-in set rather than merging into it. Every validation
 error names the key and the file.
 
+A codex lane can run as a Codex Cloud task. Set `cloud_env` to the environment
+id from the Codex CLI and leave out `tier` and `machine`:
+
+```toml
+[lanes.cloud]
+driver = "codex"
+model = "<model>"
+efforts = ["default"]
+cloud_env = "<environment-id>"
+```
+
+Run `dispatch run cloud@default brief.md --write`. The task runs headless in
+the cloud environment, which controls network access and cannot enforce
+read-only mode. Dispatch refuses `--net`, `--add-dir`, `--schema`, `--image`
+and remote `--on`. `dispatch continue <run-id> "<message>"` resumes the same
+cloud thread.
+
 `dispatch init --preset <name>` writes this file from a preset: `balanced` (the
 default, one vendor per role), `openai-only`, `anthropic-only`, `all-genius`
 (one lane in every slot), and `pi-only` (a template whose lanes name no model

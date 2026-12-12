@@ -239,6 +239,8 @@ def cmd_run(args):
     lane = resolve_lane(lane_text)
     enforce_depth(lane, "run")
     machine = remote.place_run(args.on, lane)
+    if lane.cloud_env and machine:
+        raise DispatchError("Codex Cloud runs cannot use --on with a remote machine")
     # `--dir` and `--add-dir` name paths on whichever machine runs the worker, so
     # a remote run's are passed through untouched: resolving them here would
     # anchor them to a filesystem the worker never sees.
@@ -261,7 +263,7 @@ def cmd_run(args):
     warn_metered_key(driver_for_lane(lane))
 
     if machine is None:
-        substrate = open_substrate()
+        substrate = open_substrate("headless" if lane.cloud_env else "")
     elif machine.mode == remote.DISPATCH_MODE:
         # The machine's own dispatch runs it: nothing here opens a substrate,
         # and the record this side keeps is a pointer to the run over there.
@@ -1544,6 +1546,9 @@ def lane_expansions(lane_text):
     session = "00000000-1111-2222-3333-444444444444"
     rows = []
     read_opts = RunOptions(dir="<dir>")
+    if lane.cloud_env:
+        return [("headless --write", driver.headless_argv(
+            lane, RunOptions(dir="<dir>", write=True), "<brief>", "<out>"))]
     rows.append(("read-only", driver.launch_argv(lane, read_opts, session)))
     write_opts = RunOptions(dir="<dir>", write=True)
     with contextlib.suppress(DispatchError):

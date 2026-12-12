@@ -458,7 +458,8 @@ def prepare_run(lane, brief_text, opts, substrate, kind="run", parent="",
     # resume is already named by the session it reopens.
     session_id = resume_session or (
         "" if driver.names_own_session else str(uuid.uuid4()))
-    prompt = prompt_text.build_prompt(paths["brief"], paths, opts.schema)
+    prompt = (f"{prompt_text.preamble()}\n\n{brief_text}" if lane.cloud_env else
+              prompt_text.build_prompt(paths["brief"], paths, opts.schema))
     if not substrate.has_tui:
         # Nothing to type into, so the brief is an argv element and the command
         # line is the driver's one-shot form. `continue` is the same form with
@@ -482,6 +483,7 @@ def prepare_run(lane, brief_text, opts, substrate, kind="run", parent="",
         "id": rec_id,
         "kind": kind,
         "lane": lane.name,
+        "cloud_env": lane.cloud_env,
         "driver": lane.driver,
         "substrate": substrate.name,
         "model": lane.model,
@@ -643,6 +645,16 @@ def refresh_session_id(rec):
     """
     if rec.get("session_id") and rec.get("session_id_confirmed") is not False:
         return rec["session_id"]
+    if rec.get("cloud_env"):
+        with contextlib.suppress(OSError):
+            with (Path(rec["dir"]) / "pane.log").open(encoding="utf-8", errors="replace") as log:
+                for line in log:
+                    with contextlib.suppress(ValueError, DispatchError):
+                        event = json.loads(line)
+                        if isinstance(event, dict) and event.get("type") == "thread.started":
+                            rec["session_id"] = validate_session_id(event.get("thread_id"))
+                            return rec["session_id"]
+        return ""
     driver = _driver_for_record(rec)
     if driver is None or not driver.names_own_session:
         return ""
@@ -2480,7 +2492,7 @@ class RunWrapper:
         finalize_output(self.rec)
         # Only when we do not already know it: a CLI handed a session id at spawn
         # makes that value the fact and the screen merely a report of it.
-        if not self.rec.get("session_id"):
+        if not self.rec.get("session_id") and not self.rec.get("cloud_env"):
             scraped = self.scrape_session_id(screen)
             if scraped:
                 self.rec["session_id"] = scraped

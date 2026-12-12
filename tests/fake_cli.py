@@ -19,6 +19,7 @@ Environment knobs, for the cases that need a worker to behave badly:
 - `FAKE_CLI_NO_DELIVERABLE`: print the answer and write no file.
 """
 
+import json
 import os
 import re
 import sys
@@ -28,6 +29,7 @@ from pathlib import Path
 MESSAGE = os.environ.get("FAKE_CLI_MESSAGE") or "the fake worker is finished"
 # On stderr, so a test can prove both streams reach pane.log.
 NOTE = "fake-cli: starting"
+CLOUD_THREAD = "00000000-1111-2222-3333-444444444444"
 
 
 def prompt_of(name, argv):
@@ -53,6 +55,10 @@ def main():
     name = Path(sys.argv[0]).name
     argv = sys.argv[1:]
     print(NOTE, file=sys.stderr, flush=True)
+    if "--cloud" in argv:
+        # A cloud task's thread id exists only in its JSON event stream.
+        print(json.dumps({"type": "thread.started", "thread_id": CLOUD_THREAD}),
+              flush=True)
     seconds = float(os.environ.get("FAKE_CLI_SECONDS") or 0)
     if seconds:
         time.sleep(seconds)
