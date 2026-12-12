@@ -527,7 +527,8 @@ skip the pane.
 
 If you publish a PR after the task finishes, run
 `dispatch link-pr <run-id> https://github.com/owner/repo/pull/123` on the
-launch host. The link appears in the waiting pane and in `dispatch status`.
+launch host. Each run accepts one PR link. It appears in the waiting pane
+and in `dispatch status`, even after the local client stops.
 Dispatch does not open the PR or guess which branch it came from. If there
 is no PR, press Ctrl+C to stop waiting or close the workspace.
 

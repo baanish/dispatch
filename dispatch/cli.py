@@ -636,7 +636,12 @@ def cmd_link_pr(args):
         raise DispatchError("link-pr requires a Codex Cloud run")
     if not cloud_pane.PR_URL.fullmatch(args.url):
         raise DispatchError("expected https://github.com/owner/repo/pull/number")
-    replace_text(Path(rec["dir"]) / "pr.url", args.url + "\n")
+    directory = Path(rec["dir"])
+    with runs_lock():
+        previous = cloud_pane.linked_pr(directory)
+        if previous and previous != args.url:
+            raise DispatchError(f"this run is already linked to {previous}")
+        replace_text(directory / "pr.url", args.url + "\n")
     print(args.url)
     return EXIT_OK
 
