@@ -24,6 +24,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import __version__
+from . import cloud_pane
 from . import remote
 from .board import render_board
 from .caps import live_records, reserve_slot, run_is_live, run_is_watched
@@ -556,6 +557,22 @@ def cmd_steer(args):
 # --------------------------------------------------------------------------
 
 
+def cmd_link_pr(args):
+    rec = load_record(validate_run_id(args.id))
+    if not rec.get("cloud_env") or rec.get("driver") != "codex":
+        raise DispatchError("link-pr requires a Codex Cloud run")
+    if not cloud_pane.PR_URL.fullmatch(args.url):
+        raise DispatchError("expected https://github.com/owner/repo/pull/number")
+    directory = Path(rec["dir"])
+    with runs_lock():
+        previous = cloud_pane.linked_pr(directory)
+        if previous and previous != args.url:
+            raise DispatchError(f"this run is already linked to {previous}")
+        replace_text(directory / "pr.url", args.url + "\n")
+    print(args.url)
+    return EXIT_OK
+
+
 def cmd_status(args):
     records = all_records()
     if not records:
@@ -599,6 +616,10 @@ def cmd_status(args):
             note += "  (spawn fallback)"
         if rec.get("inspect_worker"):
             note += f"  inspect {rec['inspect_worker']}"
+        if rec.get("cloud_pane"):
+            note += f"  herdr {rec['cloud_pane']}"
+        if rec.get("cloud_env") and (url := cloud_pane.linked_pr(Path(rec["dir"]))):
+            note += f"  {url}"
         age = last_heartbeat_age(status_path)
         rows.append((rec["id"], head.get("lane", rec.get("lane", "?")), state,
                      "-" if age is None else f"{age}s", note))
@@ -1783,6 +1804,11 @@ def build_parser():
 
     status = subs.add_parser("status", help="one line per run")
     status.set_defaults(func=cmd_status)
+
+    link = subs.add_parser("link-pr", help="show a published PR in a Codex Cloud pane")
+    link.add_argument("id")
+    link.add_argument("url")
+    link.set_defaults(func=cmd_link_pr)
 
     logs = subs.add_parser("logs", help="print or follow a run's log")
     logs.add_argument("id")
