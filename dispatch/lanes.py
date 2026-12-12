@@ -35,6 +35,7 @@ class LaneSpec:
     alt_tiers: tuple = ()     # tiers a `:suffix` may select, e.g. `luna@high:priority`
     tier_aliases: dict = None  # accepted spellings of an offered tier, not advertised
     machine: str = ""         # a machine name this lane always runs on, or local
+    cloud_env: str = ""
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ class Lane:
     effort: str
     tier: str
     machine: str = ""
+    cloud_env: str = ""
 
 
 # The lane set a fresh install starts with. Speed is bought only when the caller
@@ -133,7 +135,7 @@ def resolve_lane(text, table=None):
         tier = tier_suffix
     name = f"{key}@{effort}" + (f":{tier_suffix}" if tier_suffix else "")
     return Lane(name=name, key=key, driver=spec.driver, model=spec.model,
-                effort=effort, tier=tier, machine=spec.machine)
+                effort=effort, tier=tier, machine=spec.machine, cloud_env=spec.cloud_env)
 
 
 def valid_lanes_hint(table=None):
