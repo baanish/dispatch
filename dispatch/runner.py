@@ -911,14 +911,16 @@ class RunWrapper:
         # a reader can actually signal.
         info = self.substrate.process_info(self.worker)
         self.rec["shell_pid"] = info.shell_pid if info else None
-        if self.rec.get("cloud_env") and self.driver.name == "codex":
-            cloud_pane.open_view(self.rec)
         save_record(self.rec)
         write_status_header(self.status_path, self.rec["lane"],
                             self.rec["shell_pid"], self.rec.get("cwd", ""),
                             argv, self.rec["started"])
         if spawn.flag:
             append_status(self.status_path, f"FALLBACK {utc_now()} {spawn.flag}")
+        if self.rec.get("cloud_env") and self.driver.name == "codex":
+            cloud_pane.open_view(self.rec)
+            if self.rec.get("cloud_pane"):
+                save_record(self.rec)
         spawn.alive = self.verify_alive()
         if spawn.alive:
             self.mark_seen_alive()

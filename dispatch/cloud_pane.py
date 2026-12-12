@@ -12,8 +12,7 @@ from .config import active_config
 from .errors import DispatchError
 from .policy import policy
 from .processes import resolve_python
-from .records import (RECORD_BYTE_LIMIT, dispatch_home, load_record, open_regular_fd,
-                      read_regular_bytes)
+from .records import dispatch_home, load_record, open_regular_fd, read_regular_bytes
 from .substrates.herdr import HerdrClient, HerdrSubstrate
 from .substrates.paneshell import PANE_SHELL
 
@@ -28,7 +27,7 @@ SENSITIVE = re.compile(
 
 def open_view(rec):
     pinned = os.environ.get("DISPATCH_SUBSTRATE", "").strip() or active_config().substrate
-    if pinned and pinned != "herdr":
+    if pinned == "headless":
         return
     herdr = HerdrSubstrate(HerdrClient(repair=False))
     pane = None
@@ -37,8 +36,9 @@ def open_view(rec):
             return
         env = {"DISPATCH_HOME": str(dispatch_home().resolve()),
                "PYTHONPATH": str(Path(__file__).resolve().parent.parent)}
-        pane = herdr.open(rec["id"], env=env, focus=False)
+        pane = herdr.open(rec["id"], focus=False)
         herdr.wait_for_shell(pane)
+        herdr.send_line(pane, PANE_SHELL.export_line(env.items()))
         argv = [resolve_python(), "-P", "-u", "-m", "dispatch.cloud_pane", rec["id"]]
         herdr.send_line(pane, PANE_SHELL.command_line([], argv))
         rec["cloud_pane"] = pane.id
@@ -65,7 +65,12 @@ def event_output(line):
     if not isinstance(event, dict):
         return ""
     kind = event.get("type")
-    if kind in ("thread.started", "turn.started", "turn.failed"):
+    if kind == "turn.failed":
+        error = event.get("error")
+        if isinstance(error, dict) and isinstance(error.get("message"), str):
+            return f"turn.failed: {error['message']}"
+        return kind
+    if kind in ("thread.started", "turn.started"):
         return kind
     item = event.get("item")
     if not isinstance(item, dict) or kind not in ("item.started", "item.completed"):
@@ -105,11 +110,11 @@ def follow(run_id):
         time.sleep(1)
         rec = load_record(run_id)
     print(f"Dispatch: {state}")
-    if state != "done":
-        return
-    answer = read_regular_bytes(directory / "out.md", RECORD_BYTE_LIMIT).decode("utf-8", "replace")
-    if answer.strip() != last.strip():
-        display(answer)
+    if state == "done":
+        answer = read_regular_bytes(directory / "out.md", -1)
+        text = answer.decode("utf-8", "replace")
+        if text.strip() != last.strip():
+            display(text)
     url = linked_pr(directory)
     if not url:
         print(f"Waiting for dispatch link-pr {run_id} <url> (Ctrl+C to stop)")
@@ -124,7 +129,7 @@ def display(text):
         print("[redacted]")
         return
     for line in text.splitlines():
-        clean = "".join(c for c in line if c.isprintable())
+        clean = "".join(c for c in line if c.isprintable() or c == "\t")
         print("[redacted]" if SENSITIVE.search(clean) else clean)
 
 

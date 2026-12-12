@@ -473,6 +473,8 @@ class TestHeadlessCloud(HeadlessTestCase):
         self.assertNotIn("private", str(lines))
         self.assertNotIn(rec["prompt"], str(lines))
         self.assertEqual(lines[-1], url)
+        code, _ = self.capture_stderr("link-pr", rec["id"], url + "1")
+        self.assertNotEqual(code, cli.EXIT_OK)
         code, status = self.capture_stdout("status")
         self.assertEqual(code, cli.EXIT_OK)
         self.assertIn("herdr " + rec["cloud_pane"], status)
@@ -492,6 +494,19 @@ class TestHeadlessCloud(HeadlessTestCase):
         self.assertEqual(code, cli.EXIT_OK)
         self.assertNotIn("cloud_pane", rec)
         self.assertFalse(self.stub.params_for("workspace.create"))
+
+    def test_a_pr_can_land_after_the_local_client_stops(self):
+        rec = runner.prepare_run(lanes.resolve_lane("cloud@default"), "work",
+                                 records.RunOptions(dir=str(self.work), write=True),
+                                 self.substrate())
+        rec["state"] = "aborted"
+        records.save_record(rec)
+        url = "https://github.com/example/project/pull/42"
+        code, _ = self.capture_stdout("link-pr", rec["id"], url)
+        self.assertEqual(code, cli.EXIT_OK)
+        with patch("builtins.print") as output:
+            cloud_pane.follow(rec["id"])
+        output.assert_called_with(url)
 
     def test_a_cloud_run_carries_the_brief_itself_and_continue_resumes_its_thread(self):
         self.brief.write_text("x" * 140000, encoding="utf-8")
