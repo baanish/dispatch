@@ -56,6 +56,7 @@ def main():
     argv = sys.argv[1:]
     print(NOTE, file=sys.stderr, flush=True)
     if "--cloud" in argv:
+        print(sys.stdin.read(), flush=True)
         # A cloud task's thread id exists only in its JSON event stream.
         print(json.dumps({"type": "thread.started", "thread_id": CLOUD_THREAD}),
               flush=True)

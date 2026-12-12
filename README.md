@@ -513,7 +513,8 @@ Run `dispatch run cloud@default brief.md --write`. The task runs headless in
 the cloud environment, which controls network access and cannot enforce
 read-only mode. Dispatch refuses `--net`, `--add-dir`, `--schema`, `--image`
 and remote `--on`. `dispatch continue <run-id> "<message>"` resumes the same
-cloud thread.
+cloud thread. The brief reaches Codex on stdin. `dispatch kill` stops only
+the local client and marks the run `aborted`. Cancel the task in Codex Cloud.
 
 `dispatch init --preset <name>` writes this file from a preset: `balanced` (the
 default, one vendor per role), `openai-only`, `anthropic-only`, `all-genius`
