@@ -34,6 +34,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import prompt as prompt_text
+from . import cloud_pane
 from . import remote
 from .caps import Sweep, abandon_record, session_key
 from .drivers import driver_for_lane
@@ -910,6 +911,8 @@ class RunWrapper:
         # a reader can actually signal.
         info = self.substrate.process_info(self.worker)
         self.rec["shell_pid"] = info.shell_pid if info else None
+        if self.rec.get("cloud_env") and self.driver.name == "codex":
+            cloud_pane.open_view(self.rec)
         save_record(self.rec)
         write_status_header(self.status_path, self.rec["lane"],
                             self.rec["shell_pid"], self.rec.get("cwd", ""),

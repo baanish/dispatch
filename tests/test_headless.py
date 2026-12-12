@@ -20,6 +20,7 @@ sys.path.insert(0, str(TESTS_DIR))
 
 from herdr_stub import (HerdrStubTestCase, caps, cli, drivers,  # noqa: E402
                         errors, herdr, lanes, processes, records, runner)
+from dispatch import cloud_pane  # noqa: E402
 from dispatch.substrates import (DETECT_ORDER, detect_substrate,  # noqa: E402
                                  get_substrate, headless)
 
@@ -441,6 +442,56 @@ class TestHeadlessCloud(HeadlessTestCase):
              "cloud": lanes.LaneSpec("codex", "some-model", ("default",),
                                      cloud_env=self.ENV)})
         self.addCleanup(lanes.set_lane_table, previous)
+
+    def test_cloud_view_follows_output_and_a_later_pr_without_typing_the_brief(self):
+        rec, code, _ = self.headless_run("cloud@default", "--write")
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertFalse(self.stub.params_for("workspace.create")[0]["focus"])
+        self.assertIn("dispatch.cloud_pane", str(self.stub.typed()))
+        self.assertNotIn(rec["prompt"], str(self.stub.typed()))
+        url = "https://github.com/example/project/pull/42"
+        code, _ = self.capture_stderr("link-pr", rec["id"], url + "?token=private")
+        self.assertNotEqual(code, cli.EXIT_OK)
+        with records.open_append(Path(rec["dir"]) / "pane.log") as log:
+            log.write(b'{"type":"item.completed","item":{"type":"command_execution",'
+                      b'"aggregated_output":"private","exit_code":0}}\n'
+                      b'{"type":"item.completed","item":{"type":"agent_message",'
+                      b'"text":"progress\\u001b\\nAPI_KEY=private"}}\n')
+
+        def publish(_):
+            self.assertFalse((Path(rec["dir"]) / "pr.url").exists())
+            code, _ = self.capture_stdout("link-pr", rec["id"], url)
+            self.assertEqual(code, cli.EXIT_OK)
+
+        with patch.object(cloud_pane.time, "sleep", side_effect=publish), \
+                patch("builtins.print") as output:
+            cloud_pane.follow(rec["id"])
+        lines = [call.args[0] for call in output.call_args_list if call.args]
+        self.assertIn("progress", lines)
+        self.assertIn("command_execution completed (exit 0)", lines)
+        self.assertIn(MESSAGE, lines)
+        self.assertNotIn("private", str(lines))
+        self.assertNotIn(rec["prompt"], str(lines))
+        self.assertEqual(lines[-1], url)
+        code, status = self.capture_stdout("status")
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertIn("herdr " + rec["cloud_pane"], status)
+        self.assertIn(url, status)
+
+    def test_no_daemon_does_not_start_one_for_a_cloud_view(self):
+        with patch.dict(os.environ, {"HERDR_SOCKET_PATH": str(self.root / "missing")}), \
+                patch.object(herdr, "spawn_daemon") as spawn:
+            rec, code, _ = self.headless_run("cloud@default", "--write")
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertNotIn("cloud_pane", rec)
+        spawn.assert_not_called()
+
+    def test_pinned_headless_skips_even_a_running_herdr(self):
+        with patch.dict(os.environ, {"DISPATCH_SUBSTRATE": "headless"}):
+            rec, code, _ = self.headless_run("cloud@default", "--write")
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertNotIn("cloud_pane", rec)
+        self.assertFalse(self.stub.params_for("workspace.create"))
 
     def test_a_cloud_run_carries_the_brief_itself_and_continue_resumes_its_thread(self):
         self.brief.write_text("x" * 140000, encoding="utf-8")
