@@ -202,6 +202,7 @@ timeline in `status.log`, the screen in `screen.log`, and the record itself in
 | Verb | What it does |
 | --- | --- |
 | `dispatch run [lane] <brief>` | One worker, one brief. Prints the answer, or the run id under `--bg`. |
+| `dispatch claude-cloud <brief> --write` | Launch a hosted Claude Code session. Claude prints the session link, not the answer. |
 | `dispatch status` | One line per run, and the sweep that settles finished background runs. |
 | `dispatch wait <id> [--give-up 30m]` | Block until the run ends, then print its status tail, the whole answer, and the last 30 lines of the worker CLI's own output. |
 | `dispatch logs <id> [-f]` | The run's own status log. |
@@ -226,6 +227,28 @@ schema enforced, by codex itself),
 On claude lanes, `--add-dir` adds a tool directory under Claude Code's permission
 rules. Grok and pi ignore it: neither has a sandbox a second directory could
 widen. `continue` does not forward extra directories.
+
+### Hand a task to Claude Code on the web
+
+Sign in to Claude Code and connect the GitHub repository to Claude Code on
+the web. Select a hosted environment with `/remote-env` in Claude Code.
+From a clean checkout on a pushed branch, run in an interactive terminal:
+
+```sh
+dispatch claude-cloud brief.md --write
+```
+
+Dispatch sends the brief text to `claude --cloud`. The cloud environment
+controls writes, so `--write` is required. Only a top-level caller can
+launch a session. Exit 0 means the launcher succeeded, not that the task
+finished. Follow the session link in the terminal for the answer. This
+creates no local run record and does not use dispatch's caps or `wait`.
+
+`claude --cloud` takes the task as a command-line argument. Other users
+may see it in a process listing. Keep secrets out of the brief. On Windows,
+install the native `claude.exe` and keep the entire command under 32,767
+UTF-16 code units. On Linux with 4 KiB pages, one argument must fit in
+128 KiB, including its terminator.
 
 ### What `--write` means on each driver
 

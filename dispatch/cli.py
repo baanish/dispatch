@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -17,6 +18,7 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -31,12 +33,12 @@ from .config import (DEFAULT_PRESET, active_config, agents_snippet_text,
                      install_skill, load_and_apply, preset_names, run_init,
                      skill_text)
 from .doctor import render_report
-from .drivers import driver_for_lane, validate_options
+from .drivers import driver_for_lane, get_driver, validate_options
 from .errors import DispatchError
 from .lanes import (default_lane, lane_names, looks_like_lane, resolve_lane,
                     valid_lanes_hint)
 from .policy import current_depth, enforce_depth, parse_deadline, policy
-from .processes import IS_WINDOWS, checked_pid, stop_pid
+from .processes import IS_WINDOWS, checked_pid, stop_pid, which_absolute
 from .prompt import steer_prompt
 from .records import (RunOptions, all_records, append_status,
                       deliverable_path,
@@ -298,6 +300,35 @@ def cmd_run(args):
         release_run_lock(handle)
     show_run_answer(rec)
     return state_exit_code(rec["state"])
+
+
+def cmd_claude_cloud(args):
+    if current_depth():
+        raise DispatchError("only a top-level caller can launch a Claude cloud session")
+    if not stdio_is_tty():
+        raise DispatchError("claude --cloud requires an interactive terminal")
+    try:
+        brief = read_text(args.brief)
+    except (OSError, UnicodeError) as exc:
+        raise DispatchError(f"cannot read brief: {exc}") from exc
+    if not brief.strip() or "\0" in brief:
+        raise DispatchError("expected a nonempty text brief")
+    binary = which_absolute("claude.exe" if IS_WINDOWS else "claude")
+    if not binary:
+        raise DispatchError("Claude Code executable not found on PATH")
+    env = os.environ.copy()
+    for key in get_driver("claude").metered_key_vars:
+        env.pop(key, None)
+    try:
+        result = subprocess.run([binary, "--cloud", f"Task brief:\n\n{brief}"], env=env)
+    except OSError as exc:
+        if exc.errno == errno.E2BIG or getattr(exc, "winerror", None) == 206:
+            raise DispatchError("command line too long for claude --cloud; shorten the brief") from exc
+        raise DispatchError(f"cannot launch claude: {exc}") from exc
+    if result.returncode:
+        return EXIT_FAILED
+    print("Launch only. Check the Claude cloud session for progress and the final answer.")
+    return EXIT_OK
 
 
 # --------------------------------------------------------------------------
@@ -1743,6 +1774,13 @@ def build_parser():
                      help="run it on this machine over ssh; `local` overrides a "
                           "lane that names one")
     run.set_defaults(func=cmd_run)
+
+    cloud = subs.add_parser("claude-cloud",
+                            help="launch a Claude cloud session without waiting for its answer")
+    cloud.add_argument("brief", help="task file; its text is visible in process listings")
+    cloud.add_argument("--write", action="store_true", required=True,
+                       help="acknowledge that the cloud environment controls writes")
+    cloud.set_defaults(func=cmd_claude_cloud)
 
     cont = subs.add_parser("continue", help="new turn on a finished run's session")
     cont.add_argument("id")
