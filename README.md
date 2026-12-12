@@ -244,6 +244,12 @@ launch a session. Exit 0 means the launcher succeeded, not that the task
 finished. Follow the session link in the terminal for the answer. This
 creates no local run record and does not use dispatch's caps or `wait`.
 
+`claude --cloud` takes the task as a command-line argument. Other users
+may see it in a process listing. Keep secrets out of the brief. On Windows,
+install the native `claude.exe` and keep the entire command under 32,767
+UTF-16 code units. On Linux with 4 KiB pages, one argument must fit in
+128 KiB, including its terminator.
+
 ### What `--write` means on each driver
 
 | Driver | Without `--write` | With `--write` |

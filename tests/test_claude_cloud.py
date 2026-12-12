@@ -1,3 +1,4 @@
+import errno
 import io
 import os
 import tempfile
@@ -19,6 +20,8 @@ class ClaudeCloudTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, clear=True, AGENT_DEPTH="0",
                                      ANTHROPIC_API_KEY="unused", ANTHROPIC_AUTH_TOKEN="unused"))
         self.terminal = self.enterContext(patch.object(cli, "stdio_is_tty", return_value=True))
+        self.lookup = self.enterContext(
+            patch.object(cli, "which_absolute", return_value="/bin/claude"))
         self.launch = self.enterContext(patch("subprocess.run"))
         self.output = self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(redirect_stderr(io.StringIO()))
@@ -27,9 +30,26 @@ class ClaudeCloudTests(unittest.TestCase):
         self.launch.return_value.returncode = 0
         self.assertEqual(cli.run_verb(self.args), cli.EXIT_OK)
         self.launch.assert_called_once_with(
-            ["claude", "--cloud", "Task brief:\n\n--help\nReport the current branch."],
+            ["/bin/claude", "--cloud", "Task brief:\n\n--help\nReport the current branch."],
             env={"AGENT_DEPTH": "0"})
         self.assertIn("Launch only", self.output.getvalue())
+
+    def test_windows_does_not_fall_back_to_a_checkout_executable(self):
+        self.lookup.return_value = None
+        with patch.object(cli, "IS_WINDOWS", True):
+            self.assertEqual(cli.run_verb(self.args), cli.EXIT_USAGE)
+        self.lookup.assert_called_once_with("claude.exe")
+        self.launch.assert_not_called()
+
+    def test_oversized_brief_reports_how_to_retry(self):
+        self.brief.write_text("x" * 150000, encoding="utf-8")
+        windows_error = OSError()
+        windows_error.winerror = 206
+        for error in (OSError(errno.E2BIG, "too long"), windows_error):
+            with self.subTest(error=error), redirect_stderr(io.StringIO()) as errors:
+                self.launch.side_effect = error
+                self.assertEqual(cli.run_verb(self.args), cli.EXIT_USAGE)
+                self.assertIn("shorten the brief", errors.getvalue())
 
     def test_launch_failure_is_not_a_successful_handoff(self):
         self.launch.return_value.returncode = 1

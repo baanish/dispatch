@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -37,7 +38,7 @@ from .errors import DispatchError
 from .lanes import (default_lane, lane_names, looks_like_lane, resolve_lane,
                     valid_lanes_hint)
 from .policy import current_depth, enforce_depth, parse_deadline, policy
-from .processes import IS_WINDOWS, checked_pid, stop_pid
+from .processes import IS_WINDOWS, checked_pid, stop_pid, which_absolute
 from .prompt import steer_prompt
 from .records import (RunOptions, all_records, append_status,
                       deliverable_path,
@@ -312,12 +313,17 @@ def cmd_claude_cloud(args):
         raise DispatchError(f"cannot read brief: {exc}") from exc
     if not brief.strip() or "\0" in brief:
         raise DispatchError("expected a nonempty text brief")
+    binary = which_absolute("claude.exe" if IS_WINDOWS else "claude")
+    if not binary:
+        raise DispatchError("Claude Code executable not found on PATH")
     env = os.environ.copy()
     for key in get_driver("claude").metered_key_vars:
         env.pop(key, None)
     try:
-        result = subprocess.run(["claude", "--cloud", f"Task brief:\n\n{brief}"], env=env)
+        result = subprocess.run([binary, "--cloud", f"Task brief:\n\n{brief}"], env=env)
     except OSError as exc:
+        if exc.errno == errno.E2BIG or getattr(exc, "winerror", None) == 206:
+            raise DispatchError("command line too long for claude --cloud; shorten the brief") from exc
         raise DispatchError(f"cannot launch claude: {exc}") from exc
     if result.returncode:
         return EXIT_FAILED
@@ -1771,7 +1777,7 @@ def build_parser():
 
     cloud = subs.add_parser("claude-cloud",
                             help="launch a Claude cloud session without waiting for its answer")
-    cloud.add_argument("brief", help="file containing the whole task")
+    cloud.add_argument("brief", help="task file; its text is visible in process listings")
     cloud.add_argument("--write", action="store_true", required=True,
                        help="acknowledge that the cloud environment controls writes")
     cloud.set_defaults(func=cmd_claude_cloud)
