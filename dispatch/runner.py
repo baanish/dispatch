@@ -461,8 +461,8 @@ def prepare_run(lane, brief_text, opts, substrate, kind="run", parent="",
     prompt = (f"{prompt_text.preamble()}\n\n{brief_text}" if lane.cloud_env else
               prompt_text.build_prompt(paths["brief"], paths, opts.schema))
     if not substrate.has_tui:
-        # Nothing to type into, so the brief is an argv element and the command
-        # line is the driver's one-shot form. `continue` is the same form with
+        # Nothing to type into, so the command line is the driver's one-shot
+        # form. `continue` is the same form with
         # the CLI's resume flag, since there is no session to reopen and adopt.
         # A schema run's deliverable is out.json, and the CLI's own output file
         # lands there whether or not the sandbox lets the worker write it.
@@ -646,14 +646,14 @@ def refresh_session_id(rec):
     if rec.get("session_id") and rec.get("session_id_confirmed") is not False:
         return rec["session_id"]
     if rec.get("cloud_env"):
-        with contextlib.suppress(OSError):
-            with (Path(rec["dir"]) / "pane.log").open(encoding="utf-8", errors="replace") as log:
-                for line in log:
-                    with contextlib.suppress(ValueError, DispatchError):
-                        event = json.loads(line)
-                        if isinstance(event, dict) and event.get("type") == "thread.started":
-                            rec["session_id"] = validate_session_id(event.get("thread_id"))
-                            return rec["session_id"]
+        with contextlib.suppress(OSError, DispatchError):
+            log = read_regular_bytes(Path(rec["dir"]) / "pane.log", RECORD_BYTE_LIMIT)
+            for line in log.splitlines():
+                with contextlib.suppress(ValueError):
+                    event = json.loads(line)
+                    if isinstance(event, dict) and event.get("type") == "thread.started":
+                        rec["session_id"] = validate_session_id(event.get("thread_id"))
+                        return rec["session_id"]
         return ""
     driver = _driver_for_record(rec)
     if driver is None or not driver.names_own_session:
@@ -1513,7 +1513,7 @@ class RunWrapper:
         """Get this run's brief in front of the worker that has just launched.
 
         Nothing to do on a substrate with no TUI: the driver's one-shot form
-        carries the prompt as an argv element, so the brief went in with the
+        carries the prompt at launch, so the brief went in with the
         process and the turn it starts is already running.
 
         False when the worker is not ready and the brief is still owed, which is
@@ -2517,6 +2517,8 @@ class RunWrapper:
                           "settled when the session had to be killed")
         elif timed_out:
             self.rec["state"] = "timeout"
+            if self.rec.get("cloud_env"):
+                self.rec["error"] = "Local client timed out. The Codex Cloud task may still be running."
         elif rc == 0 and not wrote_deliverable:
             # A clean exit with nothing to show for it. The screen still goes
             # into out.md for the post-mortem, but calling this done puts a lie

@@ -331,6 +331,10 @@ def message_text(args):
 def cmd_continue(args):
     rec = load_record(validate_run_id(args.id))
     lane = resolve_lane(rec["lane"])
+    if rec.get("cloud_env") or lane.cloud_env:
+        if lane.driver != rec["driver"]:
+            raise DispatchError(f"{args.id}: the lane's driver changed; cannot resume")
+        lane = replace(lane, cloud_env=rec.get("cloud_env", ""))
     enforce_depth(lane, "run")
     message = message_text(args)
     if remote.is_remote(rec):
@@ -712,7 +716,12 @@ def cmd_kill(args):
         substrate.close(worker, release=False)
     rec = load_record(rec["id"])
     note_deliverable(rec)
-    rec["state"] = "killed"
+    if rec.get("cloud_env"):
+        refresh_session_id(rec)
+        rec["state"] = "aborted"
+        rec["error"] = "Local client stopped. The Codex Cloud task may still be running."
+    else:
+        rec["state"] = "killed"
     rec["finished"] = utc_now()
     rec["closed_by"] = "kill"
     finalize_output(rec)
@@ -723,6 +732,9 @@ def cmd_kill(args):
     state = rec["state"]
     append_status(Path(rec["dir"]) / "status.log", f"KILL {utc_now()}")
     append_status(Path(rec["dir"]) / "status.log", f"state: {state}")
+    if state == "aborted" and rec.get("cloud_env"):
+        print(f"{args.id}: {rec['error']}")
+        return EXIT_FAILED
     print(f"{args.id} killed" if state == "killed"
           else f"{args.id} had already ended ({state}); its worker is stopped")
     return EXIT_OK
@@ -1566,7 +1578,7 @@ def cmd_lanes(args):
           f"substrate: {substrate.name if substrate else 'none reachable'}")
     print("A worker is a vendor CLI in its substrate's own home. In a pane the "
           "prompt is typed in after the TUI is up; headless has no TUI, so the "
-          "one-shot form carries it as an argv element.")
+          "one-shot form carries it at launch.")
     for name in lane_names():
         lane = resolve_lane(name)
         driver = driver_for_lane(lane)

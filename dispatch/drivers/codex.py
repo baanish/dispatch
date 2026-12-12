@@ -168,13 +168,13 @@ class CodexDriver(Driver):
                 argv.append("resume")
             else:
                 argv += ["--env", lane.cloud_env, "-m", lane.model]
-            argv += ["--cloud", "--json"]
+            argv += ["--cloud", "--json", "--skip-git-repo-check"]
             if out_path:
                 argv += ["-o", str(out_path)]
             argv.append("--")
             if resume_session:
                 argv.append(validate_session_id(resume_session))
-            return argv + [prompt_text]
+            return argv + ["-"]
         if resume_session:
             return self.headless_resume_argv(lane, opts, prompt_text, out_path,
                                              resume_session)

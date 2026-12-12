@@ -2,7 +2,7 @@
 
 Headless is the fallback that is always there. It needs no daemon and no
 terminal: `start_worker` runs the driver's one-shot form (`codex exec`,
-`claude -p`, grok's non-interactive mode), whose prompt is an argv element
+`claude -p`, grok's non-interactive mode), whose prompt goes in by argv or stdin
 because there is no TUI to type it into, and the run is over when that process
 exits.
 
@@ -56,7 +56,7 @@ from ..processes import (descendant_pids, pid_alive, pid_is_zombie, popen_detach
                          pids_cpu_percent, resolve_python, stop_pid,
                          stop_process_group, which_absolute)
 from ..policy import policy
-from ..records import (RECORD_BYTE_LIMIT, open_append, read_regular_bytes,
+from ..records import (RECORD_BYTE_LIMIT, open_append, open_regular_fd, read_regular_bytes,
                        read_tail_bytes, replace_text, run_dir, runs_root)
 from .base import (Substrate, SubstrateCapabilities, SubstrateError, SpawnResult,
                    Worker, WorkerProcess)
@@ -240,18 +240,20 @@ class HeadlessSubstrate(Substrate):
         # `subprocess.py` planted there runs as the operator before the CLI starts.
         relay = [resolve_python(), "-P", "-c", RC_RELAY, str(rc_path), binary,
                  *argv[1:]]
-        handle = open_append(log)
+        prompt = subprocess.DEVNULL
         try:
-            popen = popen_detached(
-                relay, cwd=state.get("cwd") or None, env=env,
-                stdin=subprocess.DEVNULL, stdout=handle,
-                # One file, both streams: what a worker complained about and
-                # what it answered belong in the order they happened.
-                stderr=subprocess.STDOUT)
+            if argv[-1] == "-":
+                prompt = open_regular_fd(home / "prompt.txt", os.O_RDONLY)
+            with open_append(log) as handle:
+                popen = popen_detached(
+                    relay, cwd=state.get("cwd") or None, env=env,
+                    stdin=prompt, stdout=handle,
+                    stderr=subprocess.STDOUT)
         except OSError as exc:
             raise SubstrateError(f"could not start {argv[0]}: {exc}") from exc
         finally:
-            handle.close()
+            if prompt != subprocess.DEVNULL:
+                os.close(prompt)
         state["pid"] = popen.pid
         state["argv"] = list(argv)
         self.save_state(worker, state)
@@ -308,8 +310,8 @@ class HeadlessSubstrate(Substrate):
 
     def refuse_typing(self, what):
         return SubstrateError(
-            f"a headless worker has no terminal to {what}: it takes its brief as "
-            "an argv element at launch and its answer comes back as a file")
+            f"a headless worker has no terminal to {what}: it takes its brief "
+            "at launch and its answer comes back as a file")
 
     def send_line(self, worker, text):
         raise self.refuse_typing("run a command in")

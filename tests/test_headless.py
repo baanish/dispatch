@@ -443,6 +443,7 @@ class TestHeadlessCloud(HeadlessTestCase):
         self.addCleanup(lanes.set_lane_table, previous)
 
     def test_a_cloud_run_carries_the_brief_itself_and_continue_resumes_its_thread(self):
+        self.brief.write_text("x" * 140000, encoding="utf-8")
         os.environ["FAKE_CLI_MESSAGE"] = "codex resume 11111111-2222-3333-4444-555555555555"
         rec, code, _ = self.headless_run("cloud@default", "--write")
         self.assertEqual(code, cli.EXIT_OK)
@@ -453,18 +454,35 @@ class TestHeadlessCloud(HeadlessTestCase):
         self.assertIn("--cloud", argv)
         self.assertNotIn("-s", argv)
         self.assertNotIn("-c", argv)
-        # The cloud machine cannot read a local brief path.
-        self.assertIn(self.brief.read_text(encoding="utf-8"), argv[-1])
-        self.assertNotIn(str(Path(rec["dir"]) / "brief.md"), argv[-1])
+        self.assertIn("--skip-git-repo-check", argv)
+        self.assertEqual(argv[-1], "-")
+        self.assertNotIn(rec["prompt"], argv)
+        self.assertIn(self.brief.read_text(encoding="utf-8"), self.pane_log(rec))
         self.assertEqual(rec["session_id"], "00000000-1111-2222-3333-444444444444")
 
+        lanes.set_lane_table({"cloud": lanes.LaneSpec("codex", "some-model", ("default",))})
         code, _ = self.capture_stdout("continue", rec["id"], "now do the rest")
         self.assertEqual(code, cli.EXIT_OK)
         child = self.records_of_kind("continue")[0]
+        self.assertEqual(child["cloud_env"], self.ENV)
+        self.assertIn("--cloud", child["argv"])
         self.assertEqual(child["argv"][:3], ["codex", "exec", "resume"])
         self.assertNotIn("--env", child["argv"])
+        self.assertIn("--skip-git-repo-check", child["argv"])
+        self.assertEqual(child["argv"][-1], "-")
+        self.assertIn("now do the rest", self.pane_log(child))
         self.assertEqual(child["argv"][-2], rec["session_id"])
         self.assertEqual(child["state"], "done", child.get("error"))
+
+    def test_kill_cannot_confirm_cloud_cancellation(self):
+        rec = runner.prepare_run(lanes.resolve_lane("cloud@default"), "work",
+                                 records.RunOptions(dir=str(self.work), write=True),
+                                 self.substrate())
+        with patch.object(cli, "run_is_live", return_value=True):
+            code, output = self.capture_stdout("kill", rec["id"])
+        self.assertEqual(code, cli.EXIT_FAILED)
+        self.assertIn("may still be running", output)
+        self.assertEqual(records.load_record(rec["id"])["state"], "aborted")
 
     def test_a_cloud_run_without_write_is_refused(self):
         code, err = self.capture_stderr("run", "cloud@default", str(self.brief))
