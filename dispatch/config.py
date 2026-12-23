@@ -264,11 +264,9 @@ def _lanes(data, machines, path):
                     f"{target!r}, which is not in alt_tiers")
         machine = _string(table, "machine", where, path)
         cloud_env = _string(table, "cloud_env", where, path)
-        if cloud_env and (driver != "codex" or machine or tier or alt_tiers
-                          or efforts != ("default",)):
+        if cloud_env and (driver != "codex" or machine or tier or alt_tiers):
             raise DispatchError(
-                f"{path}: [{where}] cloud_env requires codex with efforts = "
-                '["default"], no tier and no machine')
+                f"{path}: [{where}] cloud_env requires codex, no tier and no machine")
         if machine and machine not in machines:
             raise DispatchError(
                 f"{path}: [{where}] machine: no machine named {machine!r}; "

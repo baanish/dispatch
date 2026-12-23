@@ -169,6 +169,8 @@ class CodexDriver(Driver):
             else:
                 argv += ["--env", lane.cloud_env, "-m", lane.model]
             argv += ["--cloud", "--json", "--skip-git-repo-check"]
+            if lane.effort != "default":
+                argv += ["--effort", lane.effort]
             if out_path:
                 argv += ["-o", str(out_path)]
             argv.append("--")

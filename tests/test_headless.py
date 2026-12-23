@@ -438,7 +438,7 @@ class TestHeadlessCloud(HeadlessTestCase):
         del os.environ["DISPATCH_SUBSTRATE"]
         previous = lanes.set_lane_table(
             {**lanes.DEFAULT_LANE_TABLE,
-             "cloud": lanes.LaneSpec("codex", "some-model", ("default",),
+             "cloud": lanes.LaneSpec("codex", "some-model", ("default", "high"),
                                      cloud_env=self.ENV)})
         self.addCleanup(lanes.set_lane_table, previous)
 
@@ -454,6 +454,7 @@ class TestHeadlessCloud(HeadlessTestCase):
         self.assertIn("--cloud", argv)
         self.assertNotIn("-s", argv)
         self.assertNotIn("-c", argv)
+        self.assertNotIn("--effort", argv)
         self.assertIn("--skip-git-repo-check", argv)
         self.assertEqual(argv[-1], "-")
         self.assertNotIn(rec["prompt"], argv)
@@ -473,6 +474,14 @@ class TestHeadlessCloud(HeadlessTestCase):
         self.assertIn("now do the rest", self.pane_log(child))
         self.assertEqual(child["argv"][-2], rec["session_id"])
         self.assertEqual(child["state"], "done", child.get("error"))
+
+    def test_a_cloud_lane_sends_its_effort_on_every_turn(self):
+        rec, code, _ = self.headless_run("cloud@high", "--write")
+        self.assertEqual(code, cli.EXIT_OK)
+        self.capture_stdout("continue", rec["id"], "now do the rest")
+        for argv in (rec["argv"], self.records_of_kind("continue")[0]["argv"]):
+            self.assertEqual(argv[argv.index("--effort") + 1], "high")
+            self.assertLess(argv.index("--effort"), argv.index("--"))
 
     def test_kill_cannot_confirm_cloud_cancellation(self):
         rec = runner.prepare_run(lanes.resolve_lane("cloud@default"), "work",

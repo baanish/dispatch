@@ -224,11 +224,12 @@ machine = "workshop"
 [lanes.cloud]
 driver = "codex"
 model = "m"
-efforts = ["default"]
+efforts = ["default", "high"]
 cloud_env = "env-id"
 """)
         table = config.load_config().lanes
         self.assertEqual(lanes.resolve_lane("cloud@default", table).cloud_env, "env-id")
+        self.assertEqual(lanes.resolve_lane("cloud@high", table).cloud_env, "env-id")
 
     def test_tiers_and_their_aliases_survive_the_round_trip(self):
         self.write_user_config("""
@@ -273,7 +274,7 @@ class TestValidation(ConfigTestCase):
 
     def test_a_cloud_lane_refuses_what_codex_cloud_cannot_take(self):
         for extra in ('driver = "claude"\nefforts = ["default"]',
-                      'driver = "codex"\nefforts = ["high"]'):
+                      'driver = "codex"\nefforts = ["high"]\ntier = "priority"'):
             with self.subTest(extra=extra):
                 message = self.message_for(f'[lanes.cloud]\n{extra}\n'
                                            'model = "m"\ncloud_env = "env-id"\n')

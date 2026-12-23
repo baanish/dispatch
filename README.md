@@ -505,13 +505,14 @@ id from the Codex CLI and leave out `tier` and `machine`:
 [lanes.cloud]
 driver = "codex"
 model = "<model>"
-efforts = ["default"]
+efforts = ["high"]
 cloud_env = "<environment-id>"
 ```
 
-Run `dispatch run cloud@default brief.md --write`. The task runs headless in
-the cloud environment, which controls network access and cannot enforce
-read-only mode. Dispatch refuses `--net`, `--add-dir`, `--schema`, `--image`
+Run `dispatch run cloud@high brief.md --write`. Codex CLI 0.180.0 or newer is
+required to set the effort. `efforts = ["default"]` sends none and works on
+older versions. The task runs headless in the cloud environment, which controls
+network access and cannot enforce read-only mode. Dispatch refuses `--net`, `--add-dir`, `--schema`, `--image`
 and remote `--on`. `dispatch continue <run-id> "<message>"` resumes the same
 cloud thread. The brief reaches Codex on stdin. Check-ins never stop a cloud
 run while its local client is running, because a quiet client says nothing about
