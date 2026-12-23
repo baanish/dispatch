@@ -484,6 +484,28 @@ class TestHeadlessCloud(HeadlessTestCase):
         self.assertIn("may still be running", output)
         self.assertEqual(records.load_record(rec["id"])["state"], "aborted")
 
+    def test_kill_reports_a_refusal_that_landed_first(self):
+        rec = runner.prepare_run(lanes.resolve_lane("cloud@default"), "work",
+                                 records.RunOptions(dir=str(self.work), write=True),
+                                 self.substrate())
+
+        def refuse(stale):
+            records.save_record({**stale, "state": "aborted", "closed_by": "runner"})
+
+        with patch.object(cli, "run_is_live", return_value=True), \
+                patch.object(cli, "note_deliverable", side_effect=refuse):
+            code, output = self.capture_stdout("kill", rec["id"])
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertIn("already ended (aborted)", output)
+
+    def test_a_silent_cloud_task_outlives_its_check_ins(self):
+        os.environ["FAKE_CLI_SECONDS"] = "5"
+        with patch.object(runner, "OUTPUT_IDLE_SECONDS", 0):
+            rec, code, _ = self.headless_run("cloud@default", "--write", "--deadline", "1s")
+        self.assertGreaterEqual(rec["checkins"], 3)
+        self.assertEqual(rec["state"], "done", rec.get("error"))
+        self.assertEqual(code, cli.EXIT_OK)
+
     def test_a_cloud_run_without_write_is_refused(self):
         code, err = self.capture_stderr("run", "cloud@default", str(self.brief))
         self.assertNotEqual(code, cli.EXIT_OK)

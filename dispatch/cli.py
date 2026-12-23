@@ -805,7 +805,7 @@ def cmd_kill(args):
     state = rec["state"]
     append_status(Path(rec["dir"]) / "status.log", f"KILL {utc_now()}")
     append_status(Path(rec["dir"]) / "status.log", f"state: {state}")
-    if state == "aborted" and rec.get("cloud_env"):
+    if rec.get("cloud_env") and rec.get("closed_by") == "kill":
         print(f"{args.id}: {rec['error']}")
         return EXIT_FAILED
     print(f"{args.id} killed" if state == "killed"

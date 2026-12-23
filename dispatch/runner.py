@@ -252,7 +252,7 @@ class CheckinVerdict:
 
 def checkin_verdict(signals, worker_status, deliverable_seen, prior_reviews,
                     interval_seconds=0.0, blocked_rule="", answered_rules=(),
-                    handback_rules=(), idle_after_nudge=False):
+                    handback_rules=(), idle_after_nudge=False, cloud_task=False):
     """`working` | `blocked` | `dead` | `stuck` | `review`, for a run at its deadline.
 
     Pure, so the ladder that decides whether to end a run can be read and tested
@@ -275,6 +275,9 @@ def checkin_verdict(signals, worker_status, deliverable_seen, prior_reviews,
     if not signals.child_pids and not at_readable_prompt:
         return CheckinVerdict(
             "dead", "no worker process in its home and no prompt to read a status from")
+    if cloud_task:
+        # The work is remote, so a quiet local client is no evidence it stopped.
+        return CheckinVerdict("working", "the Codex Cloud client is still running")
     if worker_status == "blocked":
         if blocked_rule in answered_rules:
             # This dialog is dispatch's own to answer, so it is never a kill:
@@ -1877,7 +1880,8 @@ class RunWrapper:
                                 blocked_rule=rule,
                                 answered_rules=rules.answered_rules,
                                 handback_rules=rules.handback_rules,
-                                idle_after_nudge=self.idle_after_nudge())
+                                idle_after_nudge=self.idle_after_nudge(),
+                                cloud_task=bool(self.rec.get("cloud_env")))
         count = checkin_count(self.rec) + 1
         self.rec["checkins"] = count
         self.rec["checkin_verdict"] = found.verdict
