@@ -444,8 +444,10 @@ class TestHeadlessCloud(HeadlessTestCase):
         self.addCleanup(lanes.set_lane_table, previous)
 
     def test_cloud_view_follows_output_and_a_later_pr_without_typing_the_brief(self):
-        rec, code, _ = self.headless_run("cloud@default", "--write")
+        rec, code, _ = self.headless_run("cloud@default", "--write", "--expect-pr")
         self.assertEqual(code, cli.EXIT_OK)
+        code, status = self.capture_stdout("status")
+        self.assertIn("herdr " + rec["cloud_pane"], status)
         self.assertFalse(self.stub.params_for("workspace.create")[0]["focus"])
         self.assertIn("dispatch.cloud_pane", str(self.stub.typed()))
         self.assertNotIn(rec["prompt"], str(self.stub.typed()))
@@ -458,12 +460,14 @@ class TestHeadlessCloud(HeadlessTestCase):
                       b'{"type":"item.completed","item":{"type":"agent_message",'
                       b'"text":"progress\\u001b\\nAPI_KEY=private"}}\n')
 
-        def publish(_):
+        def publish(seconds):
+            if seconds == cloud_pane.CLOSE_SECONDS:
+                return
             self.assertFalse((Path(rec["dir"]) / "pr.url").exists())
             code, _ = self.capture_stdout("link-pr", rec["id"], url)
             self.assertEqual(code, cli.EXIT_OK)
 
-        with patch.object(cloud_pane.time, "sleep", side_effect=publish), \
+        with patch.object(cloud_pane.time, "sleep", side_effect=publish) as sleep, \
                 patch("builtins.print") as output:
             cloud_pane.follow(rec["id"])
         lines = [call.args[0] for call in output.call_args_list if call.args]
@@ -472,13 +476,33 @@ class TestHeadlessCloud(HeadlessTestCase):
         self.assertIn(MESSAGE, lines)
         self.assertNotIn("private", str(lines))
         self.assertNotIn(rec["prompt"], str(lines))
-        self.assertEqual(lines[-1], url)
+        self.assertEqual(lines[-2], url)
+        self.assertEqual(sleep.call_count, 2)
+        sleep.assert_called_with(cloud_pane.CLOSE_SECONDS)
         code, _ = self.capture_stderr("link-pr", rec["id"], url + "1")
         self.assertNotEqual(code, cli.EXIT_OK)
         code, status = self.capture_stdout("status")
         self.assertEqual(code, cli.EXIT_OK)
-        self.assertIn("herdr " + rec["cloud_pane"], status)
+        self.assertNotIn("herdr " + rec["cloud_pane"], status)
         self.assertIn(url, status)
+
+    def test_a_finished_view_closes_without_waiting_for_a_pr(self):
+        rec, code, _ = self.headless_run("cloud@default", "--write")
+        self.assertEqual(code, cli.EXIT_OK)
+        with patch.object(cloud_pane.time, "sleep") as sleep, \
+                patch("builtins.print") as output:
+            cloud_pane.follow(rec["id"])
+        sleep.assert_called_once_with(cloud_pane.CLOSE_SECONDS)
+        lines = [call.args[0] for call in output.call_args_list if call.args]
+        self.assertIn(MESSAGE, lines)
+        self.assertNotIn("Waiting", str(lines))
+        code, status = self.capture_stdout("status")
+        self.assertNotIn("herdr " + rec["cloud_pane"], status)
+
+    def test_expecting_a_pr_needs_a_cloud_lane(self):
+        code, err = self.capture_stderr("run", "sol@medium", str(self.brief), "--expect-pr")
+        self.assertNotEqual(code, cli.EXIT_OK)
+        self.assertIn("--expect-pr requires a Codex Cloud lane", err)
 
     def test_no_daemon_does_not_start_one_for_a_cloud_view(self):
         with patch.dict(os.environ, {"HERDR_SOCKET_PATH": str(self.root / "missing")}), \
@@ -504,9 +528,9 @@ class TestHeadlessCloud(HeadlessTestCase):
         url = "https://github.com/example/project/pull/42"
         code, _ = self.capture_stdout("link-pr", rec["id"], url)
         self.assertEqual(code, cli.EXIT_OK)
-        with patch("builtins.print") as output:
+        with patch.object(cloud_pane.time, "sleep"), patch("builtins.print") as output:
             cloud_pane.follow(rec["id"])
-        output.assert_called_with(url)
+        output.assert_any_call(url)
 
     def test_a_cloud_run_carries_the_brief_itself_and_continue_resumes_its_thread(self):
         self.brief.write_text("x" * 140000, encoding="utf-8")

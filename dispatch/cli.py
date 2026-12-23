@@ -243,6 +243,8 @@ def cmd_run(args):
     machine = remote.place_run(args.on, lane)
     if lane.cloud_env and machine:
         raise DispatchError("Codex Cloud runs cannot use --on with a remote machine")
+    if args.expect_pr and not lane.cloud_env:
+        raise DispatchError("--expect-pr requires a Codex Cloud lane")
     # `--dir` and `--add-dir` name paths on whichever machine runs the worker, so
     # a remote run's are passed through untouched: resolving them here would
     # anchor them to a filesystem the worker never sees.
@@ -254,7 +256,7 @@ def cmd_run(args):
         write=args.write, net=args.net, add_dirs=tuple(args.add_dir or ()),
         schema=args.schema or "", out=args.out or "", bg=args.bg,
         deadline=args.deadline or policy().default_deadline,
-        image=args.image or "")
+        image=args.image or "", expect_pr=args.expect_pr)
     validate_options(lane, opts if machine is None
                      else replace(opts, dir="", add_dirs=()))
     if not Path(brief).is_file():
@@ -409,6 +411,9 @@ def cmd_continue(args):
         if lane.driver != rec["driver"]:
             raise DispatchError(f"{args.id}: the lane's driver changed; cannot resume")
         lane = replace(lane, cloud_env=rec.get("cloud_env", ""))
+    expect_pr = bool(getattr(args, "expect_pr", False))
+    if expect_pr and not lane.cloud_env:
+        raise DispatchError("--expect-pr requires a Codex Cloud run")
     enforce_depth(lane, "run")
     message = message_text(args)
     if remote.is_remote(rec):
@@ -436,7 +441,7 @@ def cmd_continue(args):
     bg = bool(getattr(args, "bg", False))
     opts = RunOptions(dir=rec.get("cwd") or os.getcwd(), write=bool(rec.get("write")),
                       net=bool(rec.get("net")), schema=rec.get("schema") or "",
-                      bg=bg, deadline=deadline)
+                      bg=bg, deadline=deadline, expect_pr=expect_pr)
     warn_metered_key(driver_for_lane(lane))
     substrate = substrate_for(rec)
     # A shell-mode parent's session is on its machine, so the new turn is placed
@@ -689,9 +694,11 @@ def cmd_status(args):
             note += "  (spawn fallback)"
         if rec.get("inspect_worker"):
             note += f"  inspect {rec['inspect_worker']}"
-        if rec.get("cloud_pane"):
+        url = cloud_pane.linked_pr(Path(rec["dir"])) if rec.get("cloud_env") else ""
+        if rec.get("cloud_pane") and (state not in policy().terminal_states
+                                      or rec.get("expect_pr") and not url):
             note += f"  herdr {rec['cloud_pane']}"
-        if rec.get("cloud_env") and (url := cloud_pane.linked_pr(Path(rec["dir"]))):
+        if url:
             note += f"  {url}"
         age = last_heartbeat_age(status_path)
         rows.append((rec["id"], head.get("lane", rec.get("lane", "?")), state,
@@ -1850,6 +1857,8 @@ def build_parser():
     run.add_argument("--deadline",
                      help=f"check-in interval (default {policy().default_deadline})")
     run.add_argument("--image", help="attach an image (codex -i)")
+    run.add_argument("--expect-pr", action="store_true",
+                     help="keep a Codex Cloud pane open until `link-pr`")
     run.add_argument("--on", metavar="MACHINE",
                      help="run it on this machine over ssh; `local` overrides a "
                           "lane that names one")
@@ -1870,6 +1879,8 @@ def build_parser():
     cont.add_argument("--deadline", help="check-in interval for the new turn")
     cont.add_argument("--bg", action="store_true",
                       help="return once the turn is under way")
+    cont.add_argument("--expect-pr", action="store_true",
+                      help="keep a Codex Cloud pane open until `link-pr`")
     cont.set_defaults(func=cmd_continue)
 
     steer = subs.add_parser(

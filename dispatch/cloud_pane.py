@@ -23,6 +23,8 @@ SENSITIVE = re.compile(
     r"https?://[^/\s]+@|[?&](?:signature|key)=|"
     r"\b(?:gh[pousr]_|github_pat_|sk-[\w-]{12}|AKIA[A-Z0-9]{16})",
     re.IGNORECASE)
+# Long enough to see how the run ended. The answer itself stays in out.md.
+CLOSE_SECONDS = 30
 
 
 def open_view(rec):
@@ -40,7 +42,8 @@ def open_view(rec):
         herdr.wait_for_shell(pane)
         herdr.send_line(pane, PANE_SHELL.export_line(env.items()))
         argv = [resolve_python(), "-P", "-u", "-m", "dispatch.cloud_pane", rec["id"]]
-        herdr.send_line(pane, PANE_SHELL.command_line([], argv))
+        # The pane closes with its shell, so the view can end no pane but its own.
+        herdr.send_line(pane, PANE_SHELL.command_line([], argv) + "; exit")
         rec["cloud_pane"] = pane.id
     except (OSError, DispatchError) as exc:
         print(f"dispatch: no cloud pane: {exc}", file=sys.stderr)
@@ -116,12 +119,15 @@ def follow(run_id):
         if text.strip() != last.strip():
             display(text)
     url = linked_pr(directory)
-    if not url:
-        print(f"Waiting for dispatch link-pr {run_id} <url> (Ctrl+C to stop)")
-    while not url:
-        time.sleep(2)
-        url = linked_pr(directory)
-    print(url)
+    if rec.get("expect_pr") and not url:
+        print(f"Waiting for dispatch link-pr {run_id} <url> (Ctrl+C to close)")
+        while not url:
+            time.sleep(2)
+            url = linked_pr(directory)
+    if url:
+        print(url)
+    print(f"Saved in {directory}. Closing in {CLOSE_SECONDS} seconds.")
+    time.sleep(CLOSE_SECONDS)
 
 
 def display(text):
