@@ -427,6 +427,101 @@ class TestHeadlessPi(HeadlessTestCase):
                          str(Path(rec["dir"]) / "out.md"))
 
 
+class TestHeadlessCloud(HeadlessTestCase):
+    """A Codex Cloud lane: the task runs remotely, launched by `codex exec --cloud`."""
+
+    ENV = "test-environment"
+
+    def setUp(self):
+        super().setUp()
+        # No pinned substrate: herdr is reachable, and the lane must still pick headless.
+        del os.environ["DISPATCH_SUBSTRATE"]
+        previous = lanes.set_lane_table(
+            {**lanes.DEFAULT_LANE_TABLE,
+             "cloud": lanes.LaneSpec("codex", "some-model", ("default", "high"),
+                                     cloud_env=self.ENV)})
+        self.addCleanup(lanes.set_lane_table, previous)
+
+    def test_a_cloud_run_carries_the_brief_itself_and_continue_resumes_its_thread(self):
+        self.brief.write_text("x" * 140000, encoding="utf-8")
+        os.environ["FAKE_CLI_MESSAGE"] = "codex resume 11111111-2222-3333-4444-555555555555"
+        rec, code, _ = self.headless_run("cloud@default", "--write")
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertEqual(rec["substrate"], "headless")
+        self.assertEqual(rec["state"], "done", rec.get("error"))
+        argv = rec["argv"]
+        self.assertEqual(argv[:4], ["codex", "exec", "--env", self.ENV])
+        self.assertIn("--cloud", argv)
+        self.assertNotIn("-s", argv)
+        self.assertNotIn("-c", argv)
+        self.assertNotIn("--effort", argv)
+        self.assertIn("--skip-git-repo-check", argv)
+        self.assertEqual(argv[-1], "-")
+        self.assertNotIn(rec["prompt"], argv)
+        self.assertIn(self.brief.read_text(encoding="utf-8"), self.pane_log(rec))
+        self.assertEqual(rec["session_id"], "00000000-1111-2222-3333-444444444444")
+
+        lanes.set_lane_table({"cloud": lanes.LaneSpec("codex", "some-model", ("default",))})
+        code, _ = self.capture_stdout("continue", rec["id"], "now do the rest")
+        self.assertEqual(code, cli.EXIT_OK)
+        child = self.records_of_kind("continue")[0]
+        self.assertEqual(child["cloud_env"], self.ENV)
+        self.assertIn("--cloud", child["argv"])
+        self.assertEqual(child["argv"][:3], ["codex", "exec", "resume"])
+        self.assertNotIn("--env", child["argv"])
+        self.assertIn("--skip-git-repo-check", child["argv"])
+        self.assertEqual(child["argv"][-1], "-")
+        self.assertIn("now do the rest", self.pane_log(child))
+        self.assertEqual(child["argv"][-2], rec["session_id"])
+        self.assertEqual(child["state"], "done", child.get("error"))
+
+    def test_a_cloud_lane_sends_its_effort_on_every_turn(self):
+        rec, code, _ = self.headless_run("cloud@high", "--write")
+        self.assertEqual(code, cli.EXIT_OK)
+        self.capture_stdout("continue", rec["id"], "now do the rest")
+        for argv in (rec["argv"], self.records_of_kind("continue")[0]["argv"]):
+            self.assertEqual(argv[argv.index("--effort") + 1], "high")
+            self.assertLess(argv.index("--effort"), argv.index("--"))
+
+    def test_kill_cannot_confirm_cloud_cancellation(self):
+        rec = runner.prepare_run(lanes.resolve_lane("cloud@default"), "work",
+                                 records.RunOptions(dir=str(self.work), write=True),
+                                 self.substrate())
+        with patch.object(cli, "run_is_live", return_value=True):
+            code, output = self.capture_stdout("kill", rec["id"])
+        self.assertEqual(code, cli.EXIT_FAILED)
+        self.assertIn("may still be running", output)
+        self.assertEqual(records.load_record(rec["id"])["state"], "aborted")
+
+    def test_kill_reports_a_refusal_that_landed_first(self):
+        rec = runner.prepare_run(lanes.resolve_lane("cloud@default"), "work",
+                                 records.RunOptions(dir=str(self.work), write=True),
+                                 self.substrate())
+
+        def refuse(stale):
+            records.save_record({**stale, "state": "aborted", "closed_by": "runner"})
+
+        with patch.object(cli, "run_is_live", return_value=True), \
+                patch.object(cli, "note_deliverable", side_effect=refuse):
+            code, output = self.capture_stdout("kill", rec["id"])
+        self.assertEqual(code, cli.EXIT_OK)
+        self.assertIn("already ended (aborted)", output)
+
+    def test_a_silent_cloud_task_outlives_its_check_ins(self):
+        os.environ["FAKE_CLI_SECONDS"] = "5"
+        with patch.object(runner, "OUTPUT_IDLE_SECONDS", 0):
+            rec, code, _ = self.headless_run("cloud@default", "--write", "--deadline", "1s")
+        self.assertGreaterEqual(rec["checkins"], 3)
+        self.assertEqual(rec["state"], "done", rec.get("error"))
+        self.assertEqual(code, cli.EXIT_OK)
+
+    def test_a_cloud_run_without_write_is_refused(self):
+        code, err = self.capture_stderr("run", "cloud@default", str(self.brief))
+        self.assertNotEqual(code, cli.EXIT_OK)
+        self.assertIn("--write", err)
+        self.assertEqual(records.all_records(), [])
+
+
 class TestHeadlessContinue(HeadlessTestCase):
     def test_continue_resumes_in_the_headless_form(self):
         """There is no session to reopen, so `continue` is the one-shot form

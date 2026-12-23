@@ -498,6 +498,27 @@ high = "work meant to be merged"   # replaces the standing line for that slot
 lanes replace the built-in set rather than merging into it. Every validation
 error names the key and the file.
 
+A codex lane can run as a Codex Cloud task. Set `cloud_env` to the environment
+id from the Codex CLI and leave out `tier` and `machine`:
+
+```toml
+[lanes.cloud]
+driver = "codex"
+model = "<model>"
+efforts = ["high"]
+cloud_env = "<environment-id>"
+```
+
+Run `dispatch run cloud@high brief.md --write`. Codex CLI 0.180.0 or newer is
+required to set the effort. `efforts = ["default"]` sends none and works on
+older versions. The task runs headless in the cloud environment, which controls
+network access and cannot enforce read-only mode. Dispatch refuses `--net`, `--add-dir`, `--schema`, `--image`
+and remote `--on`. `dispatch continue <run-id> "<message>"` resumes the same
+cloud thread. The brief reaches Codex on stdin. Check-ins never stop a cloud
+run while its local client is running, because a quiet client says nothing about
+the remote task. `dispatch kill` stops only the local client and marks the run
+`aborted`. Cancel the task in Codex Cloud.
+
 `dispatch init --preset <name>` writes this file from a preset: `balanced` (the
 default, one vendor per role), `openai-only`, `anthropic-only`, `all-genius`
 (one lane in every slot), and `pi-only` (a template whose lanes name no model

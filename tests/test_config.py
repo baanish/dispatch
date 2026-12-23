@@ -219,6 +219,18 @@ machine = "workshop"
         self.assertEqual(
             lanes.resolve_lane("remote@high", loaded.lanes).machine, "workshop")
 
+    def test_a_cloud_lane_keeps_its_environment(self):
+        self.write_user_config("""
+[lanes.cloud]
+driver = "codex"
+model = "m"
+efforts = ["default", "high"]
+cloud_env = "env-id"
+""")
+        table = config.load_config().lanes
+        self.assertEqual(lanes.resolve_lane("cloud@default", table).cloud_env, "env-id")
+        self.assertEqual(lanes.resolve_lane("cloud@high", table).cloud_env, "env-id")
+
     def test_tiers_and_their_aliases_survive_the_round_trip(self):
         self.write_user_config("""
 [lanes.fastish]
@@ -259,6 +271,14 @@ class TestValidation(ConfigTestCase):
         self.assertIn("[lanes.mini] driver", message)
         self.assertIn("'gemini' is not a driver", message)
         self.assertIn("claude, codex, grok", message)
+
+    def test_a_cloud_lane_refuses_what_codex_cloud_cannot_take(self):
+        for extra in ('driver = "claude"\nefforts = ["default"]',
+                      'driver = "codex"\nefforts = ["high"]\ntier = "priority"'):
+            with self.subTest(extra=extra):
+                message = self.message_for(f'[lanes.cloud]\n{extra}\n'
+                                           'model = "m"\ncloud_env = "env-id"\n')
+                self.assertIn("[lanes.cloud] cloud_env requires codex", message)
 
     def test_a_lane_with_no_efforts_says_which_key_is_missing(self):
         message = self.message_for('[lanes.mini]\ndriver = "codex"\n'

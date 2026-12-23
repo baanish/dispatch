@@ -52,7 +52,7 @@ CAPS_KEYS = ("machine", "session")
 POLICY_KEYS = ("default_deadline", "human_hand_timeout", "blank_metered_keys",
                "depth1_lanes")
 LANE_KEYS = ("driver", "model", "efforts", "tier", "alt_tiers", "tier_aliases",
-             "machine")
+             "machine", "cloud_env")
 MACHINE_KEYS = ("ssh", "dispatch", "mode", "home", "shell")
 # `when` is a sibling table of the slots, so that a slot stays a lane string.
 BOARD_KEYS = SLOTS + ("when",)
@@ -263,13 +263,18 @@ def _lanes(data, machines, path):
                     f"{path}: [{where}] tier_aliases: {alias!r} points at "
                     f"{target!r}, which is not in alt_tiers")
         machine = _string(table, "machine", where, path)
+        cloud_env = _string(table, "cloud_env", where, path)
+        if cloud_env and (driver != "codex" or machine or tier or alt_tiers):
+            raise DispatchError(
+                f"{path}: [{where}] cloud_env requires codex, no tier and no machine")
         if machine and machine not in machines:
             raise DispatchError(
                 f"{path}: [{where}] machine: no machine named {machine!r}; "
                 f"machines: {', '.join(sorted(machines)) or 'none configured'}")
         lanes[key] = LaneSpec(driver=driver, model=model, efforts=efforts,
                               tier=tier, alt_tiers=alt_tiers,
-                              tier_aliases=aliases or None, machine=machine)
+                              tier_aliases=aliases or None, machine=machine,
+                              cloud_env=cloud_env)
     return lanes
 
 
