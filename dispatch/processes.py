@@ -89,6 +89,22 @@ def which_absolute(name):
     return found if found and os.path.isabs(found) else None
 
 
+def which_outside_cwd(name):
+    """An executable on PATH as an absolute path, skipping the current directory.
+
+    Each PATH directory is asked by absolute path, so a copy in the current
+    directory neither runs nor hides the installed one. That holds even when
+    PATH names the current directory itself.
+    """
+    here = os.path.realpath(os.getcwd())
+    for entry in path_entries():
+        if os.path.realpath(entry) != here:
+            found = shutil.which(os.path.join(entry, name))
+            if found:
+                return found
+    return None
+
+
 def popen_detached(argv, **kwargs):
     """Start `argv` outside this process's lifetime, and outside its job where allowed.
 

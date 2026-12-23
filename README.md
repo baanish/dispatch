@@ -202,7 +202,7 @@ timeline in `status.log`, the screen in `screen.log`, and the record itself in
 | Verb | What it does |
 | --- | --- |
 | `dispatch run [lane] <brief>` | One worker, one brief. Prints the answer, or the run id under `--bg`. |
-| `dispatch claude-cloud <brief> --write` | Launch a hosted Claude Code session. Claude prints the session link, not the answer. |
+| `dispatch claude-cloud <brief> --write` | Hand a brief to a new hosted Claude Code session. You get a session link, not the answer. |
 | `dispatch status` | One line per run, and the sweep that settles finished background runs. |
 | `dispatch wait <id> [--give-up 30m]` | Block until the run ends, then print its status tail, the whole answer, and the last 30 lines of the worker CLI's own output. |
 | `dispatch logs <id> [-f]` | The run's own status log. |
@@ -238,17 +238,21 @@ From a clean checkout on a pushed branch, run in an interactive terminal:
 dispatch claude-cloud brief.md --write
 ```
 
-Dispatch sends the brief text to `claude --cloud`. The cloud environment
-controls writes, so `--write` is required. Only a top-level caller can
-launch a session. Exit 0 means the launcher succeeded, not that the task
-finished. Follow the session link in the terminal for the answer. This
-creates no local run record and does not use dispatch's caps or `wait`.
+1. Claude starts a session that waits for its task, and prints the session link.
+2. Paste that link at the prompt. Check that it is the one just printed:
+   dispatch sends the brief to whichever session you name.
+3. Dispatch sends the brief and prints the link again. Open it to follow the
+   work and read the answer.
 
-`claude --cloud` takes the task as a command-line argument. Other users
-may see it in a process listing. Keep secrets out of the brief. On Windows,
-install the native `claude.exe` and keep the entire command under 32,767
-UTF-16 code units. On Linux with 4 KiB pages, one argument must fit in
-128 KiB, including its terminator.
+The brief goes to Claude over stdin, so it never appears in a process listing.
+Exit 0 means the brief was sent, not that the task finished. If the link is
+missing or the send fails, dispatch exits nonzero and says that the session
+started without a brief, or that Claude did not confirm the send.
+
+The cloud environment controls writes, so `--write` is required. Only a
+top-level caller can launch a session. This creates no local run record and
+does not use dispatch's caps or `wait`. On Windows, install the native
+`claude.exe`.
 
 ### What `--write` means on each driver
 

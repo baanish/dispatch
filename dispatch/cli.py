@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import errno
 import hashlib
 import io
 import json
@@ -38,7 +37,7 @@ from .errors import DispatchError
 from .lanes import (default_lane, lane_names, looks_like_lane, resolve_lane,
                     valid_lanes_hint)
 from .policy import current_depth, enforce_depth, parse_deadline, policy
-from .processes import IS_WINDOWS, checked_pid, stop_pid, which_absolute
+from .processes import IS_WINDOWS, checked_pid, stop_pid, which_outside_cwd
 from .prompt import steer_prompt
 from .records import (RunOptions, all_records, append_status,
                       deliverable_path,
@@ -302,6 +301,13 @@ def cmd_run(args):
     return state_exit_code(rec["state"])
 
 
+# Everything the launch's command line says: other users can read that line, and
+# a new `claude --cloud` session takes its first message from nowhere else.
+CLOUD_WAIT_MESSAGE = "Wait for the task in the next message. Do nothing until it arrives."
+CLOUD_SESSION_LINK = re.compile(
+    r"(?:(?:https://)?claude\.ai/code/)?((?:session|cse)_[A-Za-z0-9]+)(?:[?#]\S*)?")
+
+
 def cmd_claude_cloud(args):
     if current_depth():
         raise DispatchError("only a top-level caller can launch a Claude cloud session")
@@ -313,22 +319,58 @@ def cmd_claude_cloud(args):
         raise DispatchError(f"cannot read brief: {exc}") from exc
     if not brief.strip() or "\0" in brief:
         raise DispatchError("expected a nonempty text brief")
-    binary = which_absolute("claude.exe" if IS_WINDOWS else "claude")
+    binary = which_outside_cwd("claude.exe" if IS_WINDOWS else "claude")
     if not binary:
         raise DispatchError("Claude Code executable not found on PATH")
     env = os.environ.copy()
     for key in get_driver("claude").metered_key_vars:
         env.pop(key, None)
     try:
-        result = subprocess.run([binary, "--cloud", f"Task brief:\n\n{brief}"], env=env)
+        result = subprocess.run([binary, "--cloud", CLOUD_WAIT_MESSAGE], env=env)
     except OSError as exc:
-        if exc.errno == errno.E2BIG or getattr(exc, "winerror", None) == 206:
-            raise DispatchError("command line too long for claude --cloud; shorten the brief") from exc
         raise DispatchError(f"cannot launch claude: {exc}") from exc
     if result.returncode:
         return EXIT_FAILED
-    print("Launch only. Check the Claude cloud session for progress and the final answer.")
+    try:
+        pasted = input("Paste the session link Claude printed above: ")
+    except (EOFError, KeyboardInterrupt):
+        pasted = ""
+    link = CLOUD_SESSION_LINK.fullmatch(pasted.strip())
+    if not link:
+        print("\ndispatch: the session started but has no brief, because no valid session "
+              "link was pasted. Open the link Claude printed above.", file=sys.stderr)
+        return EXIT_FAILED
+    url = f"https://claude.ai/code/{link[1]}"
+    problem = send_cloud_brief(binary, env, link[1], brief)
+    if problem:
+        show(f"dispatch: {problem}\nSession: {url}\n", sys.stderr)
+        return EXIT_FAILED
+    print(f"Brief sent. Check the session for progress and the final answer: {url}")
     return EXIT_OK
+
+
+def send_cloud_brief(binary, env, session, brief):
+    """Send the brief to a waiting session over stdin. Returns what went wrong, or ""."""
+    unconfirmed = ("Claude did not confirm the send, so the session may have no brief. "
+                   "Check it before sending again.")
+    try:
+        sent = subprocess.run(
+            [binary, "-p", "--cloud", session, "--output-format", "json"],
+            input=f"Task brief:\n\n{brief}".encode(), capture_output=True, env=env)
+    except OSError as exc:
+        return f"the session started but has no brief: {exc}"
+    except KeyboardInterrupt:
+        return unconfirmed
+    try:
+        reply = json.loads(sent.stdout)
+    except ValueError:
+        reply = None
+    if isinstance(reply, dict):
+        if reply.get("ok") is False:
+            return f"the session started but has no brief: {reply.get('error')}"
+        if reply.get("ok") is True and not sent.returncode:
+            return ""
+    return f"{unconfirmed} {sent.stderr.decode(errors='replace').strip()}".strip()
 
 
 # --------------------------------------------------------------------------
@@ -1776,8 +1818,8 @@ def build_parser():
     run.set_defaults(func=cmd_run)
 
     cloud = subs.add_parser("claude-cloud",
-                            help="launch a Claude cloud session without waiting for its answer")
-    cloud.add_argument("brief", help="task file; its text is visible in process listings")
+                            help="hand a brief to a new Claude cloud session without waiting for its answer")
+    cloud.add_argument("brief", help="task file, sent to the session over stdin")
     cloud.add_argument("--write", action="store_true", required=True,
                        help="acknowledge that the cloud environment controls writes")
     cloud.set_defaults(func=cmd_claude_cloud)
