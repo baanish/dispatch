@@ -79,6 +79,7 @@ class RunOptions:
     bg: bool = False
     deadline: str = ""
     image: str = ""
+    expect_pr: bool = False
 
 
 def dispatch_home():

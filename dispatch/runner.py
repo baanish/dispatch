@@ -34,6 +34,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import prompt as prompt_text
+from . import cloud_pane
 from . import remote
 from .caps import Sweep, abandon_record, session_key
 from .drivers import driver_for_lane
@@ -501,6 +502,7 @@ def prepare_run(lane, brief_text, opts, substrate, kind="run", parent="",
         "out_copy": out_copy_path(opts.out),
         "out_copy_dir": out_copy_dir(opts.out),
         "image": opts.image,
+        "expect_pr": opts.expect_pr,
         "argv": argv,
         "prompt": prompt,
         "background": opts.bg,
@@ -919,6 +921,10 @@ class RunWrapper:
                             argv, self.rec["started"])
         if spawn.flag:
             append_status(self.status_path, f"FALLBACK {utc_now()} {spawn.flag}")
+        if self.rec.get("cloud_env") and self.driver.name == "codex":
+            cloud_pane.open_view(self.rec)
+            if self.rec.get("cloud_pane"):
+                save_record(self.rec)
         spawn.alive = self.verify_alive()
         if spawn.alive:
             self.mark_seen_alive()

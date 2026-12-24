@@ -516,7 +516,8 @@ class HerdrClient:
     something other than this platform's endpoint.
     """
 
-    def __init__(self, path=None, timeout=CALL_TIMEOUT, transport=None):
+    def __init__(self, path=None, timeout=CALL_TIMEOUT, transport=None, repair=True):
+        self.repair = repair
         self.socket_path = str(path or socket_path())
         self.timeout = timeout
         self.transport = transport or transport_for(self.socket_path, timeout)
@@ -631,7 +632,7 @@ class HerdrClient:
         nothing left to try: the operator's problem is still "no herdr", and a
         second message about a spawn that already happened buries it.
         """
-        if not spawn_daemon():
+        if not self.repair or not spawn_daemon():
             raise exc
         self.note(f"REPAIR {utc_now()} no herdr daemon on {self.socket_path}; "
                   f"started `{' '.join(SPAWN_ARGV)}` detached")
