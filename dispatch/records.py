@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import calendar
 import contextlib
+import functools
 import json
 import os
 import re
@@ -93,11 +94,16 @@ def dispatch_home():
     if not override:
         return Path.home() / ".dispatch"
     if (os.environ.get("AGENT_DEPTH") or "0").strip() not in ("", "0"):
-        import sys
-        print(f"dispatch: warning: DISPATCH_HOME={override} inside a depth>0 worker; "
-              "cap and status are relative to that tree, not ~/.dispatch",
-              file=sys.stderr)
+        _warn_worker_home(override)
     return Path(override)
+
+
+@functools.lru_cache(maxsize=1)
+def _warn_worker_home(override):
+    import sys
+    print(f"dispatch: warning: DISPATCH_HOME={override} inside a depth>0 worker; "
+          "cap and status are relative to that tree, not ~/.dispatch",
+          file=sys.stderr)
 
 
 def runs_root():
