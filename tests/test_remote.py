@@ -532,6 +532,23 @@ class TestTerminalMirror(FakeSshTestCase):
                          "the deliverable\n")
         self.assertFalse(records.load_record(self.rec["id"]).get("mirror_pending"))
 
+    def test_a_timeout_after_the_answer_still_owes_the_rest_of_the_mirror(self):
+        real = remote.scp_down
+
+        def timeout(machine, source, target):
+            if source.endswith("/status.log"):
+                raise DispatchError("scp timed out")
+            return real(machine, source, target)
+
+        with patch.object(remote, "scp_down", side_effect=timeout), \
+                patch.object(remote, "MIRROR_RETRIES", 0), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            rec = remote.wait_for_remote(self.rec)
+            self.assertEqual(cli.run_exit_code(rec), cli.EXIT_FAILED)
+        self.assertNotIn("still running", err.getvalue())
+        self.main_out(["wait", self.rec["id"]])
+        self.assertEqual(self.local("screen.log").read_text(), "the last screen\n")
+
     def test_a_done_run_whose_answer_never_arrives_is_not_exit_0(self):
         """The machine said `done`. With nothing copied down, 0 would tell the
         caller an answer is in hand."""

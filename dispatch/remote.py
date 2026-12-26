@@ -754,7 +754,6 @@ def mirror_remote_run(rec, machine=None):
         rec["mirror_pending"] = True
         save_record(rec)
         return rec
-    rec.pop("mirror_pending", None)
     for name in MIRRORED_FILES:
         if name != "out.md":
             scp_down(machine, remote_path(rec, name), directory / name)
@@ -763,6 +762,7 @@ def mirror_remote_run(rec, machine=None):
         if deliverable.is_file():
             write_out_copy(rec, deliverable.read_text(encoding="utf-8",
                                                       errors="replace"))
+    rec.pop("mirror_pending", None)
     rec["mirrored"] = utc_now()
     save_record(rec)
     return rec
@@ -779,7 +779,7 @@ def wait_for_remote(rec, machine=None, poll_seconds=None):
         # with a usage error and no run id, and a caller that then launched the
         # brief again put a second worker on the same checkout.
         rec = reconcile_remote_run(rec)
-        if rec.get("remote_error") and not told:
+        if rec.get("remote_error") and not told and rec.get("state") not in policy().terminal_states:
             told = True
             print(f"dispatch: {rec['id']} is still running on {machine.name}, which "
                   f"did not answer ({rec['remote_error']}); still polling, and "
