@@ -740,7 +740,7 @@ class TestVerbs(ConfigTestCase):
 
     def test_init_force_replaces_a_config_that_will_not_load(self):
         """It is the documented way out, so the broken file cannot stop it."""
-        self.write_user_config("[board\n")
+        self.write_user_config("").write_bytes(b"\xff[board\n")
         code, _ = self.run_cli("init", "--preset", "openai-only", "--force")
         self.assertEqual(code, cli.EXIT_OK)
         code, out = self.run_cli("board")
