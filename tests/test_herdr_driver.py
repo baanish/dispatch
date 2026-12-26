@@ -604,6 +604,16 @@ class TestSpawnPath(HerdrTestCase):
         self.assertEqual(params["args"], ["-m", "gpt-6-sol"])
         self.assertNotIn("pane.send_text", self.methods())
 
+    def test_a_confirmed_launch_is_not_repeated_if_the_child_disappears(self):
+        self.addCleanup(setattr, herdr, "CHILD_APPEAR_SECONDS", herdr.CHILD_APPEAR_SECONDS)
+        herdr.CHILD_APPEAR_SECONDS = 0.01
+        self.stub.agent_comes_alive = False
+        substrate = self.substrate()
+        with self.assertRaisesRegex(herdr.HerdrError, "nothing started"):
+            substrate.start_worker(self.worker_with_agent(), drivers.get_driver("codex"),
+                                   ["codex"])
+        self.assertNotIn("pane.send_text", self.methods())
+
     def test_every_lane_driver_names_an_agent_kind(self):
         for spec in lanes.DEFAULT_LANE_TABLE.values():
             self.assertTrue(drivers.get_driver(spec.driver).agent_kind, spec.driver)

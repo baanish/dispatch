@@ -1088,11 +1088,6 @@ class HerdrSubstrate(Substrate):
         try:
             self.start_agent(worker, name=worker.agent, kind=kind,
                              args=agent_args)
-            # herdr only returns once it has recognised the TUI, so the process
-            # exists by now and this returns on its first look. It is here so
-            # that both spawn paths answer "is there a worker yet" the same way.
-            self.wait_for_child(worker)
-            return spawn
         except HerdrError as exc:
             error = getattr(exc, "message", "") or str(exc)
             spawn.error = f"{getattr(exc, 'code', 'error')}: {error}"
@@ -1109,11 +1104,8 @@ class HerdrSubstrate(Substrate):
             spawn.method = "send-text"
             spawn.flag = FALLBACK_FLAG.format(kind=kind, pane=worker.id,
                                               error=spawn.error)
-        # Raw primitives. If these fail too there is no substrate left, so that
-        # error propagates.
-        self.send_line(worker, PANE_SHELL.command_line(driver.shell_prefix, argv))
-        # herdr confirms a TUI before `agent.start` returns; nothing confirms a
-        # typed command, so this path has to wait for the fork itself.
+            self.send_line(worker, PANE_SHELL.command_line(driver.shell_prefix, argv))
+        # A confirmed spawn whose child then exits is not a failed launch to retry.
         self.wait_for_child(worker)
         return spawn
 
