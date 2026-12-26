@@ -382,14 +382,21 @@ class TestRemoteProxy(FakeSshTestCase):
         self.assertEqual(rec["state"], "orphaned")
         self.assertIn("no route", rec["remote_error"])
 
+    def test_an_unreachable_machine_does_not_orphan_a_finished_run(self):
+        self.finish("failed", 1)
+        self.main_out(["status"])
+        self.set_replies([["dispatch kill", {"rc": 255, "stderr": "no route\n"}]])
+        message = self.main_fails(["kill", self.rec["id"]])
+        self.assertIn("already recorded as failed", message)
+        self.assertNotIn("orphaned", message)
+
     def test_an_unreachable_machine_does_not_end_a_run(self):
         """A dropped connection is not a dead worker; it is a dropped connection."""
         self.set_replies([["cat", {"rc": 255, "stderr": "no route\n"}]])
-        (self.remote_root / ".dispatch" / "runs" / self.remote_id
-         / "run.json").unlink()
         out = self.main_out(["status"])
         self.assertIn("UNREACHABLE", out)
         rec = records.load_record(self.rec["id"])
+        self.assertIn("no route", rec["remote_error"])
         self.assertEqual(rec["state"], "running")
 
     def test_logs_come_from_the_machine_while_the_run_is_live(self):
