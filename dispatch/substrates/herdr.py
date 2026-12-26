@@ -216,7 +216,9 @@ def pipe_name(path):
 
 def missing_daemon_message(address, exc):
     """The one message an operator sees when nothing is listening."""
-    start = "run `herdr`" if IS_WINDOWS else "start it with `brew services start herdr`"
+    start = "run `herdr`" if IS_WINDOWS else "run `herdr server`"
+    if IS_MACOS:
+        start = "start it with `brew services start herdr`"
     return f"no herdr daemon on {address} ({exc}); {start}"
 
 
@@ -233,7 +235,7 @@ def daemon_process():
                 "Select-Object -First 1 | ForEach-Object "
                 "{ \"$($_.Id) $($_.StartTime)\" }"]
     else:
-        argv = ["ps", "-Ao", "pid=,lstart=,comm="]
+        argv = ["ps", "-Ao", "pid=,lstart=,args="]
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
@@ -244,8 +246,8 @@ def daemon_process():
             continue
         if IS_WINDOWS:
             return (fields[0], " ".join(fields[1:]))
-        if os.path.basename(fields[-1]) == "herdr":
-            return (fields[0], " ".join(fields[1:-1]))
+        if len(fields) >= 8 and os.path.basename(fields[6]) == "herdr" and fields[7] == "server":
+            return (fields[0], " ".join(fields[1:6]))
     return (None, "")
 
 
@@ -350,7 +352,7 @@ class UnixTransport:
             if exc.errno in (errno.ENOENT, errno.ECONNREFUSED):
                 raise HerdrDaemonDown(
                     missing_daemon_message(self.address, exc)) from exc
-            raise HerdrError(missing_daemon_message(self.address, exc)) from exc
+            raise HerdrError(f"cannot connect to herdr on {self.address}: {exc}") from exc
         try:
             sock.sendall(payload)
             return self._read_reply(sock, deadline, seconds)
@@ -681,7 +683,8 @@ class HerdrClient:
         pong = self.ping()
         actual = pong.get("protocol")
         if actual not in PROTOCOLS:
-            raise HerdrError(DRIFT_MESSAGE.format(expected=PROTOCOL, actual=actual))
+            expected = " or ".join(map(str, PROTOCOLS))
+            raise HerdrError(DRIFT_MESSAGE.format(expected=expected, actual=actual))
         self.protocol = actual
         return actual
 
