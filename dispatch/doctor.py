@@ -44,7 +44,8 @@ def run_probe(argv, timeout=PROBE_TIMEOUT):
     """Run a probe with no stdin and a deadline. Returns (ok, first line)."""
     try:
         done = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=timeout)
+                              capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, f"timed out after {timeout}s"
     except OSError as exc:
