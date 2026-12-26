@@ -616,6 +616,6 @@ def _install_file(target, text, force):
 
 def _read_if_present(path):
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8", errors="surrogateescape")
     except (FileNotFoundError, NotADirectoryError):
         return None
