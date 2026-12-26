@@ -129,9 +129,12 @@ class ClaudeDriver(Driver):
             return hint
         if not session_id or not SESSION_ID_RE.match(session_id):
             return hint
-        slug = re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
-        candidate = self.transcript_root() / slug / f"{session_id}.jsonl"
-        return str(candidate) if candidate.exists() else hint
+        for directory in (cwd, Path(cwd).resolve()):
+            slug = re.sub(r"[^A-Za-z0-9]", "-", str(directory))
+            candidate = self.transcript_root() / slug / f"{session_id}.jsonl"
+            if candidate.exists():
+                return str(candidate)
+        return hint
 
 
 register_driver(ClaudeDriver())

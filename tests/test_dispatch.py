@@ -525,6 +525,18 @@ class TestDefaults(HerdrStubTestCase):
         self.assertIn(str(self.work / "shot.png"), rec["argv"])
         self.assertIn(str(self.work / "extra"), rec["argv"])
 
+    @unittest.skipIf(processes.IS_WINDOWS, "creating symlinks needs privileges")
+    def test_claude_finds_the_transcript_for_the_physical_working_directory(self):
+        link = self.root / "linked"
+        link.symlink_to(self.work, target_is_directory=True)
+        driver = drivers.get_driver("claude")
+        with patch.object(driver, "transcript_root", return_value=self.root):
+            slug = "".join(ch if ch.isalnum() else "-" for ch in str(self.work.resolve()))
+            transcript = self.root / slug / "session.jsonl"
+            transcript.parent.mkdir()
+            transcript.touch()
+            self.assertEqual(driver.resolve_transcript("session", str(link)), str(transcript))
+
     def test_the_pane_opens_in_the_runs_own_directory(self):
         self.run_cli("run", str(self.brief))
         self.assertEqual(self.stub.workspaces[0]["cwd"], str(self.work))
