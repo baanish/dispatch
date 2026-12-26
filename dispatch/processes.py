@@ -207,6 +207,8 @@ def stop_pid(pid):
     terminate_pid(pid)
     deadline = time.time() + KILL_GRACE_SECONDS
     while pid_alive(pid) and time.time() < deadline:
+        if pid_is_zombie(pid):
+            return
         time.sleep(0.2)
     if pid_alive(pid):
         kill_pid(pid)

@@ -2932,6 +2932,15 @@ class TestProcessIdentifiers(unittest.TestCase):
     # `int()`.
     NOT_PIDS = (-1, 0, "0", "-1", "4242", 1, True, 1.5, None, [4242])
 
+    def test_stop_does_not_wait_for_an_exited_child_to_be_reaped(self):
+        with patch.object(processes, "pid_alive", return_value=True), \
+                patch.object(processes, "pid_is_zombie", return_value=True), \
+                patch.object(processes, "terminate_pid"), \
+                patch.object(processes, "kill_pid") as force, \
+                patch.object(processes.time, "sleep", side_effect=AssertionError("waited")):
+            processes.stop_pid(1234)
+            force.assert_not_called()
+
     def test_a_selector_that_is_not_a_process_is_never_signalled(self):
         for value in self.NOT_PIDS:
             with self.subTest(value=value), \
