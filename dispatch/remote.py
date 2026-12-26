@@ -895,7 +895,10 @@ def remote_tmux_command(machine):
     re-split a pane title or a line of typed text on its spaces.
     """
     def build(argv):
-        return ssh_argv(machine, remote_command(argv))
+        command = ssh_argv(machine, remote_command(argv))
+        if argv[1] == "attach":
+            command.insert(1, "-t")
+        return command
 
     return build
 

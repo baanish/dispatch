@@ -687,6 +687,11 @@ class TestShellMode(FakeSshTestCase):
         self.assertEqual(argv[-2], self.shell.ssh)
         self.assertEqual(argv[-1], "tmux capture-pane -p -t worker-1")
 
+    def test_only_interactive_tmux_attach_requests_a_remote_terminal(self):
+        build = remote.remote_tmux_command(self.shell)
+        self.assertIn("-t", build(["tmux", "attach", "-t", "worker"])[:-2])
+        self.assertNotIn("-t", build(["tmux", "capture-pane", "-t", "worker"])[:-2])
+
     def test_a_typed_line_stays_one_argument_on_the_machine(self):
         """ssh hands its arguments to a shell, which would re-split them."""
         build = remote.remote_tmux_command(self.shell)
