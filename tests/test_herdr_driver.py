@@ -24,6 +24,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -86,7 +87,7 @@ class TestClient(HerdrTestCase):
             herdr.HerdrClient(self.stub.path).check_protocol()
         message = str(caught.exception)
         self.assertIn(
-            f"herdr protocol drift: expected {herdr.PROTOCOL}, "
+            "herdr protocol drift: expected 20 or 22, "
             f"got {drifted}", message)
         self.assertIn("update dispatch's pinned protocol", message)
 
@@ -108,10 +109,9 @@ class TestClient(HerdrTestCase):
         with self.assertRaises(herdr.HerdrError) as caught:
             herdr.HerdrClient(str(self.root / "absent.sock")).ping()
         self.assertIn("no herdr daemon", str(caught.exception))
-        # The fix is not the same command on both: brew runs the daemon on
-        # macOS, and on Windows there is no service manager to name.
-        self.assertIn("run `herdr`" if processes.IS_WINDOWS
-                      else "brew services start herdr", str(caught.exception))
+        command = ("brew services start herdr" if herdr.IS_MACOS else
+                   "herdr" if processes.IS_WINDOWS else "herdr server")
+        self.assertIn(command, str(caught.exception))
 
     def test_error_body_becomes_a_typed_error(self):
         self.stub.errors["pane.send_text"] = ERRORS["pane_not_found"]
@@ -296,6 +296,14 @@ class TestTransportSelfHeal(HerdrTestCase):
         self.assertEqual(transport.attempts, 1, "a refusal must not be retried")
         self.assertEqual(self.spawns, [], "a bound endpoint cannot be respawned")
         self.assertIn("REPAIR-REFUSED ", self.log_text())
+
+    @unittest.skipIf(processes.IS_WINDOWS, "POSIX ps output")
+    def test_the_daemon_hint_skips_attached_clients(self):
+        rows = ("700 Fri Dec 25 12:00:00 2026 /bin/herdr\n"
+                "4242 Fri Dec 25 12:00:01 2026 /bin/herdr server\n")
+        with patch.object(herdr.subprocess, "run") as ps:
+            ps.return_value.stdout = rows
+            self.assertEqual(herdr.daemon_process(), ("4242", "Fri Dec 25 12:00:01 2026"))
 
     def test_the_bounce_command_is_the_one_for_this_platform(self):
         line = herdr.bounce_command(4321)
