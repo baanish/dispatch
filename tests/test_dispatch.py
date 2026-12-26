@@ -1851,7 +1851,8 @@ class TestDepth(HerdrStubTestCase):
         buffer = io.StringIO()
         with contextlib.redirect_stderr(buffer):
             records.dispatch_home()
-        self.assertIn("DISPATCH_HOME", buffer.getvalue())
+            records.dispatch_home()
+        self.assertEqual(buffer.getvalue().count("DISPATCH_HOME"), 1)
 
 
 # --------------------------------------------------------------------------
