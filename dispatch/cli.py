@@ -752,7 +752,7 @@ def remote_logs(rec, args):
         sys.stdout.flush()
         printed = text
         if not args.follow or rec.get("state") in policy().terminal_states:
-            return EXIT_OK
+            return observed_exit_code(rec) if args.command == "watch" else EXIT_OK
         time.sleep(REMOTE_FOLLOW_SECONDS)
         rec = remote.reconcile_remote_run(load_record(rec["id"]))
 

@@ -470,6 +470,13 @@ class TestRemoteProxy(FakeSshTestCase):
         message = self.main_fails(["inspect", self.rec["id"]])
         self.assertIn(f"ssh -t {self.machine_ssh} dispatch inspect", message)
 
+    def test_remote_watch_reports_the_ending_but_logs_only_reports_the_read(self):
+        self.finish("failed", 1)
+        self.remote_file(f"{self.remote_dir}/status.log", "failed\n")
+        with patch.object(cli, "REMOTE_FOLLOW_SECONDS", 0):
+            self.assertEqual(cli.main(["watch", self.rec["id"], "-f"]), cli.EXIT_FAILED)
+        self.assertEqual(self.main_out(["logs", self.rec["id"]]), "failed\n")
+
     def test_watch_attach_points_at_the_machine(self):
         message = self.main_fails(["watch", self.rec["id"], "--attach"])
         self.assertIn(f"ssh -t {self.machine_ssh} dispatch watch", message)
