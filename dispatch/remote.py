@@ -80,8 +80,7 @@ DEFAULT_REMOTE_DISPATCH = "dispatch"
 # machine is not held open all day.
 CONTROL_PERSIST = "60"
 
-# ssh's own connect timeout. The operator's config may set a longer one; this is
-# only the floor that keeps an unplugged machine from hanging a poll.
+# A command-line timeout overrides the operator's ssh config.
 CONNECT_TIMEOUT = "10"
 
 SSH_SECONDS = 60

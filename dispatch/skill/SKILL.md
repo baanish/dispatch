@@ -66,7 +66,8 @@ has not seen this conversation and cannot ask you anything:
 - The narrowest validation bar that gives real confidence, written as the
   command to run. For a long tool loop, a stop condition and a retry cap.
 - What must stop the worker: missing authority, or a material scope choice.
-  Everything else it resolves itself, mechanical problems included.
+  Tell it to start its answer with `ABORT:` followed by the question when
+  it stops for either reason. It resolves mechanical problems itself.
 
 Leave out conversation dumps, text it can read at a path, and setup that belongs
 in the invocation. Split build, verification, and release when they need
@@ -150,7 +151,7 @@ Read the whole answer file and open the artifacts it names before accepting a
 result. Every run you launch gets a terminal state observed, killed ones
 included.
 
-Exit codes: `0` done, `1` failed, `2` usage error, `3` the worker wrote an
+Exit codes: `0` done, `1` failed, `2` dispatch refused or could not proceed, `3` the worker wrote an
 `ABORT:`, `4` a `wait` gave up while the run carried on. An `ABORT:` is a
 question: answer it with `continue` rather than rerunning the brief. When a
 finished run captured no vendor session id, `continue` cannot resume it, so
