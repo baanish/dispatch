@@ -419,6 +419,13 @@ class TestWorkerProcesses(FakeTmuxTestCase):
             substrate.start_worker(worker, drivers.get_driver("codex"), ["codex"])
         self.assertIn("no worker to brief", str(caught.exception))
 
+    def test_a_failed_remote_probe_is_not_a_missing_pane(self):
+        substrate, worker = self.open_worker()
+        with patch.object(substrate, "invoke") as invoke:
+            invoke.return_value = tmux.subprocess.CompletedProcess([], 255, "", "no route")
+            with self.assertRaisesRegex(tmux.TmuxError, "no route"):
+                substrate.process_info(worker)
+
     def test_a_pane_whose_shell_is_gone_is_not_a_pane_at_a_prompt(self):
         substrate, worker = self.open_worker()
         tmux.tty_process_rows = lambda tty, builder=None: []

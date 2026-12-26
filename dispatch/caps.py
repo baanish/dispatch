@@ -64,10 +64,6 @@ class Sweep:
         """One poll of an unwatched run. Returns the record, possibly terminal."""
         return rec
 
-    def home_remains(self, rec):
-        """Is the worker's home still there to read an ending from?"""
-        return False
-
     def reconcile_remote(self, rec):
         """One poll of an unwatched run placed on another machine."""
         return rec
@@ -143,11 +139,8 @@ def run_is_live(rec, worker_ids=None):
     worker_id = rec.get("worker_id")
     if worker_id and worker_ids is not None:
         return worker_id in worker_ids
-    # The substrate is unreachable, nobody asked it, or there is no worker yet.
-    # A held lock is a live process driving the run, the launcher's or the
-    # watcher's. Without the watcher's, a healthy background run read as finished
-    # once its reservation aged out, and `steer` and `continue` opened a second
-    # turn on a session that was still working.
+    # Without a worker list, a held lock still proves someone is driving
+    # the run. An expired reservation alone cannot authorize a new turn.
     directory = Path(rec.get("dir", ""))
     if lock_is_held(directory / "owner.lock") \
             or lock_is_held(directory / "watcher.lock"):
@@ -234,48 +227,31 @@ def live_records(sweep=None):
             if rec.get("state") not in policy().terminal_states:
                 live.append(rec)
             continue
-        terminal = rec.get("state") in policy().terminal_states
-        # A sweep that cannot answer for this run must not act on it: its ids
-        # belong to another substrate's numbering, and the worker it would close
-        # is somebody else's.
         mine = sweep.covers(rec)
-        if terminal:
-            if reconcile and mine:
+        worker_id = rec.get("worker_id")
+        if rec.get("state") in policy().terminal_states:
+            if mine and ids is not None:
                 sweep.close_finished(rec, ids)
             continue
-        # Somebody is already watching most runs. Reconciling underneath a
-        # watcher would race it for the exit code and close its worker's home.
-        # Once that watcher is gone the worker is nobody's, and this adopts it,
-        # which is what keeps a crashed launcher from leaking a cap slot and
-        # stranding a finished TUI.
-        watched = run_is_watched(rec)
-        # A watcher holds its lock for exactly as long as it is driving a live
-        # worker, so it is evidence of liveness in its own right. Without it, a
-        # background run whose substrate cannot list workers is abandoned the
-        # moment its reservation goes stale, out from under the watcher.
-        if run_is_live(rec, ids if mine else None) or watched:
-            if reconcile and mine and not watched and run_never_started(rec) \
-                    and not reserved_recently(rec):
-                # Not while the reservation is fresh: it is published a moment
-                # before its owner lock is taken, and a sweep from another
-                # command in between would abandon a run that is being launched.
-                sweep.abandon(rec, ids)
-                continue
-            if reconcile and mine and rec.get("worker_id") and not watched:
-                rec = sweep.reconcile(rec)
-                if rec.get("state") in policy().terminal_states:
-                    continue
+        if not mine:
+            # Detection can fall back to another substrate during an outage.
+            # Its worker list says nothing about this machine's other homes.
+            unverified = worker_id and (not reconcile or not rec.get("machine"))
+            if unverified or run_is_live(rec) or run_is_watched(rec):
+                live.append(rec)
+            continue
+        if run_is_watched(rec) or (worker_id and ids is None):
             live.append(rec)
-        elif reconcile and mine:
-            if rec.get("worker_id") and sweep.home_remains(rec):
-                # Not listed is not always gone: a headless worker leaves the
-                # list when it exits, with its status written and its answer on
-                # disk. One look reads that ending instead of calling a run that
-                # finished well orphaned.
-                rec = sweep.reconcile(rec)
-                if rec.get("state") in policy().terminal_states:
-                    continue
-            sweep.abandon(rec, ids)
+            continue
+        if run_never_started(rec) or not worker_id:
+            if not reserved_recently(rec):
+                rec = sweep.abandon(rec, ids)
+        else:
+            # Even an unlisted worker gets a direct look. A finished headless
+            # worker leaves the list before its exit code has been collected.
+            rec = sweep.reconcile(rec)
+        if rec.get("state") not in policy().terminal_states:
+            live.append(rec)
     return live
 
 
