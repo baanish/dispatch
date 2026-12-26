@@ -223,6 +223,10 @@ class TestSessions(FakeTmuxTestCase):
         self.assertEqual(self.pane()["env"]["AGENT_DEPTH"], "1")
         self.assertEqual(substrate.agent_name(RUN_ID), SESSION)
 
+    def test_environment_values_cannot_end_the_tmux_command(self):
+        self.open_worker(env={"EXAMPLE": "a;b;"})
+        self.assertIn(r"EXAMPLE=a;b\;", self.invocations("new-session")[0])
+
     def test_a_tmux_too_old_for_the_env_flag_exports_it_before_the_shell(self):
         self.update_state(version="tmux 3.0")
         substrate, worker = self.open_worker()
