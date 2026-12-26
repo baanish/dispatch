@@ -1072,9 +1072,8 @@ class RunWrapper:
             time.sleep(min(0.25, READY_IDLE_SECONDS / 2))
         if self.rec.get("needs_hand"):
             raise DispatchError(
-                f"{self.rec['id']}: still waiting on a human's hand after "
-                f"{int(seconds)}s; answer the dialog in its home, or raise "
-                "`hand_timeout`")
+                f"{self.rec['id']}: timed out waiting for a human to answer the dialog. "
+                "Check [policy] human_hand_timeout.")
         raise SubstrateError(
             f"{self.rec['id']}: the worker never settled into an idle TUI in "
             f"{seconds}s, so its brief was never delivered")
@@ -1585,7 +1584,9 @@ class RunWrapper:
         the CLI runs its own startup turn once it is trusted, and a message
         delivered into that one is a message nobody read.
         """
-        if self.substrate.status(self.worker).status not in READY_STATES:
+        if (self.substrate.status(self.worker).status not in READY_STATES
+                or self.screen_is_blocked()
+                or screen_is_trust_dialog(self.screen(), self.driver)):
             if self.rec.get("hand_idle_looks"):
                 self.rec["hand_idle_looks"] = 0
                 save_record(self.rec)

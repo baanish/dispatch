@@ -4309,6 +4309,18 @@ class TestHandBackDialog(HerdrStubTestCase):
         self.assertFalse(wrapper.answer_blocking_dialog())
         self.assertEqual(self.stub.trust_answers, [])
 
+    def test_pending_brief_waits_for_a_trust_dialog_even_when_status_is_idle(self):
+        rec = self.make_live_record(lane="opus@high", needs_hand="trust", prompt="brief")
+        wrapper = runner.RunWrapper(herdr.HerdrSubstrate(), rec)
+        wrapper.attach()
+        with patch.object(wrapper, "screen", return_value=CLAUDE_TRUST_SCREEN), \
+                patch.object(wrapper.substrate, "status") as status, \
+                patch.object(wrapper, "prompt_worker") as send:
+            status.return_value.status = "idle"
+            wrapper.deliver_pending_prompt()
+            wrapper.deliver_pending_prompt()
+            send.assert_not_called()
+
     def test_a_foreground_run_waits_for_the_hand_and_then_finishes(self):
         """Somebody is at the keyboard, so it waits: no timeout, no answer."""
         self.stub.hand_dialog = True
