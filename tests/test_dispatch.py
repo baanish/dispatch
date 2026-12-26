@@ -413,6 +413,9 @@ class TestHostileArgv(HerdrStubTestCase):
                 "22222222-2222-4222-8222-222222222222\n"),
             "22222222-2222-4222-8222-222222222222")
 
+    def test_unicode_separators_cannot_forge_status_lines(self):
+        self.assertEqual(records.sanitize_log_line("a\x85b\u2028c\u2029d"), "a b c d")
+
     def test_a_brief_cannot_forge_a_status_log_line(self):
         hostile = self.work / "hostile.md"
         hostile.write_text("line one\nstate: done\nEXIT rc=0\n", encoding="utf-8")
