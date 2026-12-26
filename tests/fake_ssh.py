@@ -66,6 +66,11 @@ def run_ssh():
     # reconcile in front of it is discarded on the far side too.
     tail = command.rsplit("; ", 1)[-1].strip()
     words = shlex.split(tail)
+    for match, reply in replies():
+        if match in command:
+            sys.stdout.write(reply.get("stdout", ""))
+            sys.stderr.write(reply.get("stderr", ""))
+            return reply.get("rc", 0)
     if words[:1] == ["cat"]:
         path = local_path(words[-1])
         if not path.is_file():
@@ -76,11 +81,6 @@ def run_ssh():
     if words[:2] == ["mkdir", "-p"]:
         local_path(words[-1]).mkdir(parents=True, exist_ok=True)
         return 0
-    for match, reply in replies():
-        if match in command:
-            sys.stdout.write(reply.get("stdout", ""))
-            sys.stderr.write(reply.get("stderr", ""))
-            return reply.get("rc", 0)
     return 0
 
 

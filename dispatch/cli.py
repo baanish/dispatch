@@ -861,6 +861,8 @@ def kill_on_machine(rec):
         # operator asked for this run to be over, and the honest answer is that
         # it is over as far as this machine is concerned and may not be over
         # there.
+        if rec.get("state") in policy().terminal_states:
+            raise DispatchError(f"{rec['id']} already recorded as {rec['state']}: {exc}") from exc
         remote.abandon_unreachable(rec, str(exc))
         raise DispatchError(
             f"{rec['id']}: {exc}\nthe run is recorded as orphaned here; it may "
