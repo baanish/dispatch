@@ -592,8 +592,9 @@ def finalize_schema(rec):
     rec["schema_valid"] = not error
     if error and rec.get("state") not in ("aborted", "killed", "timeout"):
         rec["state"] = "failed"
-        rec["error"] = (f"schema not satisfied after {SCHEMA_REPAIR_ROUNDS} "
-                        f"repair rounds: {error}")
+        if not rec.get("error"):
+            repairs = rec.get("schema_repairs", 0)
+            rec["error"] = f"schema not satisfied after {repairs} repair attempts: {error}"
         append_status(Path(rec["dir"]) / "status.log", f"SCHEMA-INVALID {utc_now()}")
     return rec
 
