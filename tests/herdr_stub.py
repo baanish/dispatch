@@ -1139,6 +1139,7 @@ class HerdrStubTestCase(unittest.TestCase):
                "session": caps.session_key(),
                "worker_id": pane["root_pane"]["pane_id"],
                "worker_group": pane["workspace"]["workspace_id"],
+               "shell_pid": self.stub.panes[pane["root_pane"]["pane_id"]].shell_pid,
                "agent": herdr.agent_name(rec_id),
                "started_at": time.time(),
                "reserved_at": time.time(), "created": rec_id}

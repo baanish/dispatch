@@ -41,7 +41,7 @@ from .drivers import driver_for_lane
 from .errors import DispatchError
 from .policy import (DEPTH_ENV, child_depth, current_depth, hand_timeout_seconds,
                      parse_deadline, policy)
-from .processes import popen_detached, resolve_python
+from .processes import checked_pid, popen_detached, resolve_python
 from .records import (ABORT_MARKER, HEARTBEAT_SECONDS, RECORD_BYTE_LIMIT,
                       STEER_TURN_FIELDS, append_status, deliverable_path,
                       hold_run_lock, new_run_id, open_append, out_copy_dir,
@@ -789,6 +789,7 @@ class RunWrapper:
         self._last_status = ""
         self._last_state_seq = None
         self._last_agent_seen = True
+        self._worker_unverified = False
         # Set when a look finds the turn over but not yet settled, so a
         # reconcile sweep knows to take the second look itself.
         self._second_look_due = False
@@ -1804,9 +1805,16 @@ class RunWrapper:
         # mirror, so the mirror is refreshed first.
         remote.fetch_deliverable(self.rec)
         self.absorb_steer()
-        info = self.substrate.process_info(self.worker)
+        try:
+            info = owned_worker_info(self.rec, self.substrate)
+        except (SubstrateError, OSError):
+            # A missed observation cannot justify an exit or a deadline kill.
+            self._worker_unverified = True
+            return None
+        self._worker_unverified = False
         if info is None:
-            # The shell itself exited: no prompt is left to read a status from.
+            # A recycled pane id may already address another session.
+            self.worker = None
             append_status(self.status_path, f"WORKER-GONE {utc_now()}")
             return (None, False)
         signals = self.signals(info, started_at, collect=collect)
@@ -1970,6 +1978,8 @@ class RunWrapper:
         second_look = False
         while True:
             outcome = self.poll(deadline_seconds, collect=False)
+            if self.worker is None:
+                return abandon_record(self.rec)
             if outcome is not None:
                 return self.finish(outcome[0], outcome[1])
             if self._second_look_due and not self._exit_sent and not second_look:
@@ -1987,6 +1997,9 @@ class RunWrapper:
             time.sleep(POLL_SECONDS)
 
     def heartbeat(self):
+        if self._worker_unverified:
+            append_status(self.status_path, f"WORKER-UNVERIFIED {utc_now()} slot held")
+            return
         append_status(self.status_path, f"HEARTBEAT {utc_now()} working")
         # The record heartbeats too: a run in a pane has no pid to check, so
         # "when was this last seen alive" has to be readable without parsing the
@@ -2492,9 +2505,11 @@ class RunWrapper:
         # Last look at what the worker wrote on its own machine: the run is over
         # and its home is about to close, so this is the final chance to have it.
         remote.fetch_deliverable(self.rec)
-        screen = self.substrate.read_screen(self.worker)
-        with contextlib.suppress(OSError):
-            replace_text(self.dir / "screen.log", screen)
+        screen = ""
+        if self.worker is not None:
+            screen = self.substrate.read_screen(self.worker)
+            with contextlib.suppress(OSError):
+                replace_text(self.dir / "screen.log", screen)
         self.rec["rc"] = rc
         append_status(self.status_path, f"EXIT {utc_now()} rc={rc}")
         # Asked before the salvage, because the salvage is what makes a worker
@@ -2513,8 +2528,9 @@ class RunWrapper:
         session_id = refresh_session_id(self.rec)
         if session_id:
             self.rec["transcript"] = resolve_transcript(self.rec, session_id)
-            with contextlib.suppress(SubstrateError, DispatchError):
-                self.note_session(session_id, self.rec.get("transcript", ""))
+            if self.worker is not None:
+                with contextlib.suppress(SubstrateError, DispatchError):
+                    self.note_session(session_id, self.rec.get("transcript", ""))
         text = read_output(self.rec)
         if text.strip().startswith(ABORT_MARKER):
             # Terminal and distinct from failure: the worker refused the brief.
@@ -2556,7 +2572,8 @@ class RunWrapper:
             write_out_copy(self.rec, text)
         # Now, and only now: the worker has gone, so there is no detection left
         # to evict and the wall should show how this ended.
-        self.report("idle", f"{self.rec['state']} rc={rc}")
+        if self.worker is not None:
+            self.report("idle", f"{self.rec['state']} rc={rc}")
         save_record(self.rec)
         append_status(self.status_path, f"state: {self.rec['state']}")
         if close:
@@ -2682,27 +2699,20 @@ def start_run_background(rec, substrate, attach_worker=None):
     return rec
 
 
-def worker_belongs_to_run(rec, substrate):
-    """Same id, but the same worker?
+def owned_worker_info(rec, substrate):
+    """Return the matching worker, None for a gone or reused id, or raise if unknown.
 
-    Ids restart with a substrate's daemon, so an id match across a restart can
-    point at a stranger's live worker. The shell pid recorded at launch is the
-    identity check: a recycled home has a fresh shell.
-
-    A record carrying no shell pid answers True: there is nothing to check the
-    home against, and disowning it would abandon a run that may be perfectly
-    healthy.
+    A failed probe must leave the slot held. A later successful probe could
+    otherwise turn a transient error into permission to close a live worker.
     """
     if not rec.get("worker_id"):
-        return False
-    expected = rec.get("shell_pid")
-    if not expected:
-        return True
-    try:
-        info = substrate.process_info(record_worker(rec))
-    except SubstrateError:
-        return False
-    return info is not None and info.shell_pid == expected
+        return None
+    info = substrate.process_info(record_worker(rec))
+    if info is None:
+        return None
+    if not checked_pid(rec.get("shell_pid")) or not checked_pid(info.shell_pid):
+        raise SubstrateError(f"{rec['id']}: cannot verify ownership of {rec['worker_id']}")
+    return info if info.shell_pid == rec["shell_pid"] else None
 
 
 def reconcile_run(rec, substrate):
@@ -2714,10 +2724,6 @@ def reconcile_run(rec, substrate):
     """
     if rec.get("state") in policy().terminal_states or not rec.get("worker_id"):
         return rec
-    if not worker_belongs_to_run(rec, substrate):
-        # The id survived a daemon restart and now names a stranger's worker;
-        # adopting it would poll, and eventually exit, someone else's session.
-        return abandon_ownerless_run(rec, substrate)
     # Adopting is exclusive. Two `dispatch status` processes sweeping the same
     # unwatched run would otherwise both send its exit command and both journal
     # a completion for it.
@@ -2744,7 +2750,7 @@ def abandon_ownerless_run(rec, substrate, ids=None):
     worker_id = rec.get("worker_id")
     took_it_down = bool(worker_id and (ids is None or worker_id in ids))
     if took_it_down:
-        took_it_down = worker_belongs_to_run(rec, substrate)
+        took_it_down = owned_worker_info(rec, substrate) is not None
     if took_it_down:
         worker = record_worker(rec)
         with contextlib.suppress(SubstrateError, OSError):
@@ -2772,7 +2778,7 @@ def close_finished_worker(rec, substrate, ids=None):
     worker_id = rec.get("worker_id")
     if not worker_id or (ids is not None and worker_id not in ids):
         return False
-    if not worker_belongs_to_run(rec, substrate):
+    if owned_worker_info(rec, substrate) is None:
         return False
     with contextlib.suppress(SubstrateError):
         substrate.close(record_worker(rec), release=False)
@@ -2800,7 +2806,9 @@ class SubstrateSweep(Sweep):
     def worker_ids(self):
         if self.substrate is None:
             return None
-        return self.substrate.worker_ids()
+        with contextlib.suppress(SubstrateError, OSError):
+            return self.substrate.worker_ids()
+        return None
 
     def covers(self, rec):
         return (self.substrate is not None
@@ -2813,11 +2821,6 @@ class SubstrateSweep(Sweep):
         with contextlib.suppress(SubstrateError, OSError):
             return reconcile_run(rec, self.substrate)
         return rec
-
-    def home_remains(self, rec):
-        with contextlib.suppress(SubstrateError, OSError):
-            return self.substrate.process_info(record_worker(rec)) is not None
-        return False
 
     def reconcile_remote(self, rec):
         return remote.reconcile_remote_run(rec)
@@ -2832,4 +2835,6 @@ class SubstrateSweep(Sweep):
     def abandon(self, rec, ids):
         if self.substrate is None:
             return abandon_record(rec)
-        return abandon_ownerless_run(rec, self.substrate, ids)
+        with contextlib.suppress(SubstrateError, OSError):
+            return abandon_ownerless_run(rec, self.substrate, ids)
+        return rec

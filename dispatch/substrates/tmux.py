@@ -141,7 +141,7 @@ def version_at_least(release, wanted):
 
 
 def tty_process_rows(tty, command_builder=None):
-    """(pid, pgid, tpgid) for every process on a pane's tty. Empty when unreadable.
+    """(pid, pgid, tpgid) for every process on a pane's tty.
 
     `tpgid` is the terminal's foreground process group, which is the one fact
     that separates a shell sitting at its prompt from a shell running something:
@@ -161,8 +161,10 @@ def tty_process_rows(tty, command_builder=None):
         probe = subprocess.run(argv,
                                stdin=subprocess.DEVNULL, capture_output=True,
                                text=True, timeout=10, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return []
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise TmuxError(f"cannot read processes on {tty}: {exc}") from exc
+    if probe.returncode and (probe.returncode != 1 or probe.stderr):
+        raise TmuxError(f"cannot read processes on {tty}: {probe.stderr.strip()}")
     rows = []
     for line in (probe.stdout or "").splitlines():
         fields = line.split()
@@ -499,14 +501,17 @@ class TmuxSubstrate(Substrate):
         done = self.invoke(["display-message", "-p", "-t", worker.id,
                             "#{pane_pid} #{pane_tty}"], check=False)
         if done.returncode != 0:
-            return None
+            error = (done.stderr or done.stdout or "").strip()
+            if NO_SERVER in error or "can't find pane" in error:
+                return None
+            raise TmuxError(f"cannot check pane {worker.id}: {error}")
         fields = (done.stdout or "").split()
-        if len(fields) < 2:
+        if not fields:
             return None
         try:
             return (int(fields[0]), fields[1])
-        except ValueError:
-            return None
+        except (ValueError, IndexError) as exc:
+            raise TmuxError(f"cannot identify the shell in pane {worker.id}") from exc
 
     def process_info(self, worker):
         facts = self.pane_facts(worker)

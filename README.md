@@ -558,6 +558,11 @@ derived from, and `AGENT_DEPTH` is the ladder marker a spawned worker inherits.
 | Lanes a depth-1 worker may spawn | the `light` slot's lane key, at any effort | `[policy] depth1_lanes` |
 | Ladder ceiling | depth 2, which spawns nothing | fixed |
 
+If Dispatch cannot verify which run owns a terminal, it leaves the worker
+alone and keeps the run counted against both limits. A new launch may have
+to wait. Run `dispatch status` once the terminal service is reachable again
+to check for finished runs and free their slots.
+
 A deadline is when a run gets checked on, not when it dies. At each interval the
 run is judged on signals that cost nothing (screen movement, CPU, whether the
 deliverable exists), and a working worker is bought another interval. Only a

@@ -28,7 +28,8 @@ from . import __version__
 from . import cloud_pane
 from . import remote
 from .board import render_board
-from .caps import live_records, reserve_slot, run_is_live, run_is_watched
+from .caps import (abandon_record, live_records, reserve_slot, reserved_recently,
+                   run_is_live, run_is_watched, run_never_started)
 from .config import (DEFAULT_PRESET, active_config, agents_snippet_text,
                      install_skill, load_and_apply, preset_names, run_init,
                      skill_text)
@@ -51,9 +52,8 @@ from .records import (RunOptions, all_records, append_status,
 from .runner import (STEER_INTERRUPT_SECONDS, RunWrapper, SubstrateSweep,
                      checkin_count, execute_run, finalize_output,
                      judge_liveness, note_deliverable, prepare_run, reconcile_run,
-                     record_worker,
-                     refresh_session_id, run_agent_name, start_run_background,
-                     warn_metered_key, worker_belongs_to_run)
+                     owned_worker_info, record_worker, refresh_session_id,
+                     run_agent_name, start_run_background, warn_metered_key)
 from .substrates import detect_substrate, get_substrate
 from .substrates.base import SubstrateError, Worker
 
@@ -436,7 +436,11 @@ def cmd_continue(args):
         raise DispatchError(
             f"{args.id} has no captured session id; start a fresh run with the "
             "prior result carried in the brief")
-    if run_is_live(rec):
+    if not run_has_ended(rec):
+        if args.command == "steer":
+            raise DispatchError(
+                f"{args.id} cannot take input and has not finished yet. "
+                f"Run `dispatch wait {args.id}` before continuing the session.")
         raise DispatchError(
             f"{args.id} is still live; `continue` is for finished runs, "
             "`steer` corrects a live one")
@@ -575,7 +579,7 @@ def cmd_steer(args):
     if rec.get("worker_id") and not run_is_watched(rec):
         with contextlib.suppress(SubstrateError, OSError):
             rec = reconcile_run(rec, substrate)
-    if not rec.get("worker_id") or not run_is_live(rec):
+    if run_has_ended(rec):
         # It finished between the operator's decision and this call. Steering a
         # terminal run is a continuation, which is what happens next anyway.
         append_status(status_path, f"STEER {utc_now()} run already {rec.get('state')}")
@@ -586,8 +590,8 @@ def cmd_steer(args):
 
     wrapper = RunWrapper(substrate, rec)
     wrapper.attach()
-    info = substrate.process_info(wrapper.worker)
-    if info is None or not worker_belongs_to_run(rec, substrate):
+    info = owned_worker_info(rec, substrate)
+    if info is None:
         # Gone, or its id now names somebody else's worker: pane ids start
         # again when a substrate restarts, and the correction would be typed
         # into another run.
@@ -674,7 +678,10 @@ def cmd_status(args):
         state = rec.get("state", "?")
         note = ""
         if state not in policy().terminal_states:
-            if not run_is_live(rec, record_worker_ids(rec)):
+            ids = record_worker_ids(rec)
+            if rec.get("worker_id") and ids is None:
+                note = "  worker unavailable"
+            elif not run_is_live(rec, ids):
                 state = "orphaned"
             elif rec.get("worker_id"):
                 note = f"  worker {rec['worker_id']}"
@@ -775,7 +782,7 @@ def stop_a_worker_its_record_disowns(rec):
     with contextlib.suppress(SubstrateError, OSError, DispatchError):
         substrate = substrate_for(rec)
         if rec["worker_id"] in (substrate.worker_ids() or ()) \
-                and worker_belongs_to_run(rec, substrate):
+                and owned_worker_info(rec, substrate):
             worker = record_worker(rec)
             substrate.kill_worker_tree(worker)
             substrate.close(worker, release=False)
@@ -789,7 +796,10 @@ def cmd_kill(args):
     rec = load_record(validate_run_id(args.id))
     if remote.is_remote(rec):
         return kill_on_machine(rec)
-    if not run_is_live(rec, record_worker_ids(rec)):
+    ids = record_worker_ids(rec)
+    if rec.get("worker_id") and ids is None and not run_has_ended(rec):
+        raise DispatchError(f"{args.id}: cannot verify the worker. Its slot is still held.")
+    if not run_is_live(rec, ids):
         stop_a_worker_its_record_disowns(rec)
         state = rec.get("state", "gone")
         if state not in policy().terminal_states:
@@ -801,13 +811,15 @@ def cmd_kill(args):
             append_status(Path(rec["dir"]) / "status.log", f"state: {state}")
         show(f"{args.id} is not live ({state}); nothing to kill\n")
         return EXIT_OK
+    substrate = substrate_for(rec)
+    if rec.get("worker_id") and owned_worker_info(rec, substrate) is None:
+        raise DispatchError(f"{args.id}: the worker no longer owns this home")
     # Stop the watcher before the worker. It is the deadline owner and the
     # finalizer; leaving it alive while its worker dies lets it write `done` over
     # an explicit kill, and race the teardown for the last screen.
     watcher = checked_pid(rec.get("watcher_pid"))
     if watcher and watcher != os.getpid():
         stop_pid(watcher)
-    substrate = substrate_for(rec)
     # Whatever the worker had written by now, before its home goes: a shell-mode
     # run's deliverable is on its machine and this is the last look at it.
     remote.fetch_deliverable(rec)
@@ -1370,6 +1382,13 @@ def cmd_wait(args):
     copies_left = remote.MIRROR_RETRIES
     while True:
         rec = load_record(rec["id"])
+        if (run_never_started(rec) and not rec.get("worker_id")
+                and not rec.get("remote_dir") and not reserved_recently(rec)
+                and not run_is_watched(rec)):
+            # The launcher publishes its worker before releasing owner.lock.
+            rec = load_record(rec["id"])
+            if run_never_started(rec) and not rec.get("worker_id") and not rec.get("remote_dir"):
+                rec = abandon_record(rec)
         if remote.is_remote(rec) and (
                 rec.get("state") not in policy().terminal_states
                 or rec.get("mirror_pending")):

@@ -951,6 +951,13 @@ class TestPaneSpawn(HerdrStubTestCase):
         self.assertNotIn("PANE-SWEPT",
                          (Path(rec["dir"]) / "status.log").read_text())
 
+    def test_a_failed_launch_without_a_shell_pid_cannot_close_a_reused_pane(self):
+        pane, _ = self.stranger_pane()
+        self.make_live_record(state="failed", worker_id=pane.id,
+                              worker_group=pane.group, shell_pid=None)
+        self.assertEqual(self.run_cli("status"), cli.EXIT_OK)
+        self.assertFalse(self.stub.panes[pane.id].closed)
+
     def test_a_finished_runs_own_leftover_pane_is_still_swept(self):
         self.run_cli("run", str(self.brief))
         rec = self.only_record()
@@ -1437,6 +1444,62 @@ class TestBackground(HerdrStubTestCase):
         settled = records.load_record(rec["id"])
         self.assertEqual(settled["state"], "done")
         self.assertIn(("workspace", rec["worker_group"]), self.stub.closed)
+
+    def test_a_process_probe_error_leaves_the_worker_and_slot_until_recovery(self):
+        rec = self.unwatched_bg_run()
+        rec["reserved_at"] = 1
+        records.save_record(rec)
+        sweep = self.sweep()
+        real = sweep.substrate.process_info
+        with patch.object(sweep.substrate, "process_info",
+                          side_effect=[herdr.HerdrError("timeout"), real(self.worker_of(rec))]):
+            live = caps.live_records(sweep)
+        self.assertEqual([row["id"] for row in live], [rec["id"]])
+        self.assertIn("WORKER-UNVERIFIED", (Path(rec["dir"]) / "status.log").read_text())
+        self.assertFalse(self.stub.panes[rec["worker_id"]].closed)
+        self.assertEqual(records.load_record(rec["id"])["state"], "running")
+        self.stub.finish_turn(rec["worker_id"])
+        self.assertEqual(caps.live_records(sweep), [])
+        self.assertEqual(records.load_record(rec["id"])["state"], "done")
+
+    def test_a_watcher_skips_its_deadline_when_the_shell_cannot_be_checked(self):
+        rec = self.unwatched_bg_run()
+        wrapper = runner.RunWrapper(self.substrate(), rec)
+        wrapper.attach()
+        with patch.object(wrapper.substrate, "process_info",
+                          side_effect=herdr.HerdrError("offline")):
+            self.assertIsNone(wrapper.poll(deadline_seconds=1, started_at=1))
+        self.assertFalse(self.stub.panes[rec["worker_id"]].closed)
+        self.assertNotIn("checkins", rec)
+        self.stub.finish_turn(rec["worker_id"])
+        self.assertEqual(wrapper.watch(poll_seconds=0.01)["state"], "done")
+
+    def test_a_watcher_cannot_finish_into_a_reused_pane(self):
+        rec = self.unwatched_bg_run()
+        wrapper = runner.RunWrapper(self.substrate(), rec)
+        wrapper.attach()
+        pane = self.stub.panes[rec["worker_id"]]
+        self.stub.finish_turn(rec["worker_id"])
+        pane.shell_pid += 100
+        self.assertEqual(wrapper.watch(poll_seconds=0.01)["state"], "failed")
+        self.assertFalse(pane.closed)
+
+    def test_an_unlisted_worker_keeps_its_slot_during_a_daemon_outage(self):
+        rec = self.unwatched_bg_run()
+        rec["reserved_at"] = 1
+        records.save_record(rec)
+        self.assertEqual(len(caps.live_records(runner.SubstrateSweep(None))), 1)
+        with patch.object(herdr.HerdrSubstrate, "worker_ids", side_effect=OSError("offline")), \
+                patch.object(herdr.HerdrSubstrate, "process_info",
+                             side_effect=herdr.HerdrError("offline")):
+            self.assertEqual(len(caps.live_records(self.sweep())), 1)
+            _, status = self.capture_stdout("status")
+            self.assertNotIn("orphaned", status)
+            self.assertEqual(self.run_cli("wait", rec["id"], "--give-up", "1s"),
+                             cli.EXIT_STILL_RUNNING)
+        self.run_cli("status")
+        self.assertFalse(self.stub.panes[rec["worker_id"]].closed)
+        self.assertEqual(records.load_record(rec["id"])["state"], "running")
 
     def test_a_launcher_adopting_a_finished_orphan_does_not_deadlock(self):
         """The reservation sweeps under the runs lock, and finalizing the run
@@ -1959,14 +2022,19 @@ class TestCaps(HerdrStubTestCase):
             self.stub.panes[rec["worker_id"]].closed = True
             rec["reserved_at"] = time.time() - caps.RESERVATION_GRACE_SECONDS - 1
             records.save_record(rec)
-        self.assertEqual(caps.live_records(), [])
+        self.assertEqual(len(caps.live_records()), len(live))
+        self.assertEqual(caps.live_records(self.sweep()), [])
         self.assertEqual(self.run_cli("run", str(self.brief)), cli.EXIT_OK)
 
     def test_caps_stay_conservative_when_herdr_cannot_be_reached(self):
         """A blinking daemon must not read as "every run is dead"."""
-        rec = self.make_live_record()
+        rec = self.make_live_record(reserved_at=1)
+        handle = records.hold_run_lock(rec, "watcher.lock")
+        self.addCleanup(records.release_run_lock, handle)
+        sweep = self.sweep()
         self.stub.stop()
-        self.assertTrue(caps.run_is_live(rec))
+        self.assertIsNone(sweep.worker_ids())
+        self.assertEqual([r["id"] for r in caps.live_records(sweep)], [rec["id"]])
 
     def test_stale_reservations_are_reconciled_to_orphaned(self):
         rec = self.make_live_record()
@@ -2316,6 +2384,16 @@ class TestSessionCapture(HerdrStubTestCase):
         child = [r for r in records.all_records() if r.get("parent") == parent["id"]][0]
         self.assertNotEqual(child["worker_id"], parent["worker_id"])
 
+    def test_an_expired_reservation_does_not_authorize_a_second_worker(self):
+        rec = self.unwatched_bg_run("opus@high")
+        rec["reserved_at"] = 1
+        records.save_record(rec)
+        with patch.object(cli, "reserve_slot", side_effect=AssertionError("second worker")):
+            self.assertEqual(self.run_cli("continue", rec["id"], "again"), cli.EXIT_USAGE)
+            self.assertEqual(self.run_cli("steer", rec["id"], "correct"), cli.EXIT_OK)
+        self.assertEqual(len(self.stub.starts), 1)
+        self.assertIn("correct", self.stub.prompts[-1])
+
     def test_continue_refuses_a_run_that_is_still_live(self):
         rec = self.make_live_record(
             session_id="11111111-2222-3333-4444-555555555555", backend="claude",
@@ -2341,6 +2419,15 @@ class TestSteer(HerdrStubTestCase):
         pane.turn_polls = 10_000      # still generating
         pane.status = "working"
         return rec
+
+    def test_an_unknown_shell_identity_blocks_adoption_and_steering(self):
+        rec = self.make_live_record(lane="opus@high", reserved_at=1, shell_pid=None,
+                                    session_id="11111111-2222-3333-4444-555555555555")
+        self.stub.panes[rec["worker_id"]].running = True
+        self.assertEqual(len(caps.live_records(self.sweep())), 1)
+        self.assertEqual(self.run_cli("steer", rec["id"], "change"), cli.EXIT_USAGE)
+        self.assertFalse(self.stub.prompts)
+        self.assertFalse(self.stub.panes[rec["worker_id"]].closed)
 
     def test_steer_interrupts_then_types_the_message(self):
         rec = self.live_run()
@@ -2368,6 +2455,16 @@ class TestSteer(HerdrStubTestCase):
         after = records.load_record(rec["id"])
         self.assertIn(after["liveness"]["verdict"], ("working", "settled"))
         self.assertIn("liveness=", (Path(rec["dir"]) / "status.log").read_text())
+
+    def test_steer_waits_for_the_watcher_to_finish_an_exited_run(self):
+        rec = self.make_live_record(lane="opus@high", seen_alive=True,
+                                    session_id="11111111-2222-3333-4444-555555555555")
+        handle = records.hold_run_lock(rec, "watcher.lock")
+        self.addCleanup(records.release_run_lock, handle)
+        code, error = self.capture_stderr("steer", rec["id"], "more")
+        self.assertEqual(code, cli.EXIT_USAGE)
+        self.assertIn(f"dispatch wait {rec['id']}", error)
+        self.assertEqual(self.stub.starts, [])
 
     def test_steering_a_worker_that_already_exited_becomes_a_continuation(self):
         """Typing into a bare shell prompt would run the message as a command."""
@@ -3558,6 +3655,13 @@ class TestWait(HerdrStubTestCase):
                 code, output = self.wait_cli("wait", rec["id"])
                 self.assertEqual(code, expected)
                 self.assertIn(state, output)
+
+    def test_wait_settles_a_reservation_whose_launcher_died_before_opening(self):
+        rec = self.make_live_record(state="reserved", started_at=None, reserved_at=1,
+                                    worker_id="", worker_group="")
+        code, output = self.wait_cli("wait", rec["id"], "--give-up", "1s")
+        self.assertEqual(code, cli.EXIT_FAILED)
+        self.assertIn("orphaned", output)
 
     def test_wait_returns_on_a_killed_run_that_never_got_a_complete_line(self):
         """Only a wrapper writes COMPLETE. A kill after the watcher is gone ends

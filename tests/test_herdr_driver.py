@@ -744,7 +744,8 @@ class TestWrapper(HerdrTestCase):
         original = runner.START_GRACE_SECONDS
         runner.START_GRACE_SECONDS = 0.3
         self.addCleanup(setattr, runner, "START_GRACE_SECONDS", original)
-        rec = self.make_record(started_at=time.time())
+        rec = self.make_record(started_at=time.time(),
+                               shell_pid=self.stub.panes[self.pane_id].shell_pid)
         wrapper = self.wrapper(rec)
         wrapper.attach(self.worker)
         self.assertIsNone(wrapper.poll(), "finished a run that never started")
