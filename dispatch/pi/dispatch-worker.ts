@@ -22,7 +22,7 @@ export default function (pi: ExtensionAPI) {
     label: "Deliver",
     description:
       "Write the final answer to the dispatch run's answer file. Only what is " +
-      "written here is captured, and this is the only file this worker can write.",
+      "written here is captured as the result.",
     promptSnippet: "Hand the final answer back to dispatch with deliver",
     parameters: Type.Object({
       text: Type.String({ description: "The final answer, in full" }),
