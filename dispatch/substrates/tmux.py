@@ -242,7 +242,10 @@ class TmuxSubstrate(Substrate):
 
     def invoke(self, args, check=True, timeout=COMMAND_TIMEOUT):
         """Run one tmux command. Raises TmuxError unless the caller reads `check`."""
-        argv = self.build_command([self.binary] + [str(a) for a in args])
+        # tmux parses a trailing semicolon as a command separator even in argv.
+        words = [str(a) for a in args]
+        argv = self.build_command([self.binary] + [
+            word[:-1] + r"\;" if word.endswith(";") else word for word in words])
         try:
             done = subprocess.run(argv, stdin=subprocess.DEVNULL,
                                   capture_output=True, encoding="utf-8", errors="replace",
