@@ -602,7 +602,7 @@ def release_run_lock(handle):
 
 def sanitize_log_line(text):
     """Briefs reach the log through argv; a newline in one must not forge a line."""
-    return re.sub(r"[\x00-\x1f\x7f]", " ", str(text))
+    return re.sub(r"[\x00-\x1f\x7f\x85\u2028\u2029]", " ", str(text))
 
 
 def write_status_header(status_path, lane_name, pid, cwd, argv, started):
