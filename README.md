@@ -85,8 +85,8 @@ dispatch doctor --smoke              # the default lane
 dispatch doctor --smoke fable@high   # or whichever lane you name
 ```
 
-It runs the checks above and then one tiny real task on that lane: read-only,
-in an empty temporary directory, in the foreground. It reports `ok` with how
+Choose a local lane that accepts read-only work. The smoke test runs one tiny
+foreground task in an empty temporary directory. It reports `ok` with how
 long the task took and the run id, or `FAIL` with the run's state, its error,
 and the `dispatch wait <id>` that shows the CLI's own output. A failure exits
 1. What it proves that `doctor` alone cannot: that the account behind the login
@@ -173,7 +173,7 @@ what the worker's CLI printed on its own.
 ```
 opus@medium-183640-1ed5  opus@medium  done
 
-START 2026-01-01T18:36:40Z claude --permission-mode auto --model claude-opus-5-5
+START 2026-01-01T18:36:40Z claude --model claude-opus-5-5 --effort medium --permission-mode auto --allowedTools Read,Grep,Glob --session-id 7ad0a169-4b81-4243-9259-835feb857211 --add-dir /src/yourproject
 PROMPT 2026-01-01T18:36:44Z via paste
 ALIVE 2026-01-01T18:36:59Z worker running
 EXIT 2026-01-01T18:41:01Z rc=0
@@ -203,6 +203,7 @@ timeline in `status.log`, the screen in `screen.log`, and the record itself in
 | --- | --- |
 | `dispatch run [lane] <brief>` | One worker, one brief. Prints the answer, or the run id under `--bg`. |
 | `dispatch claude-cloud <brief> --write` | Hand a brief to a new hosted Claude Code session. You get a session link, not the answer. |
+| `dispatch link-pr <id> <url>` | Record the pull request published for a Codex Cloud run. |
 | `dispatch status` | One line per run, and the sweep that settles finished background runs. |
 | `dispatch wait <id> [--give-up 30m]` | Block until the run ends, then print its status tail, the whole answer, and the last 30 lines of the worker CLI's own output. |
 | `dispatch logs <id> [-f]` | The run's own status log. |
@@ -258,7 +259,7 @@ does not use dispatch's caps or `wait`. On Windows, install the native
 
 | Driver | Without `--write` | With `--write` |
 | --- | --- | --- |
-| codex | Codex's OS sandbox in `read-only` mode: commands run, and a write happens only when codex's reviewing agent approves the escalation, which is how the answer file under `~/.dispatch/runs/` gets written. | The `workspace-write` sandbox: writes are confined to `--dir`, the `--add-dir` trees, and temp; no network without `--net`; escalation requests go to codex's reviewing agent. |
+| codex | Codex runs commands in its `read-only` sandbox. In a pane, writing the answer requires approval from the reviewing agent. In headless mode, `codex exec -o` saves the final message directly. | The `workspace-write` sandbox: writes are confined to `--dir`, the `--add-dir` trees, and temp; no network without `--net`; escalation requests go to codex's reviewing agent. |
 | claude | Not a sandbox. `--permission-mode auto` with `Read`, `Grep`, and `Glob` pre-approved; every other tool call, shell commands and edits included, is decided by Claude Code's auto mode and your own Claude settings. | `--permission-mode auto` with nothing pre-approved. Nothing confines writes to `--dir`. |
 | grok | Not a sandbox. `--permission-mode auto`, subagents off, 12 turns. Nothing blocks a write. | Refused. |
 | pi | Not a sandbox, and the tightest read lane here: the tool allowlist `read, grep, find, ls, deliver`, so the worker runs no command and writes no file but its own answer, through the `deliver` tool dispatch's pi extension registers. | Every built-in tool, `bash`, `edit`, and `write` included. Nothing confines writes to `--dir`. |
@@ -339,7 +340,8 @@ CLI.
 | `tmux` | A detached tmux session, named from the run id | yes | yes | yes | only those the driver names |
 | `headless` | A subprocess running the CLI's one-shot form | no | no | log only | none is raised |
 
-herdr is preferred where its daemon is listening, because it is the only one of
+Detection can start a stopped herdr daemon. Set `DISPATCH_HERDR_SPAWN=0`
+to disable automatic startup. Dispatch prefers herdr because it is the only one of
 the three that detects and tracks the agent inside the pane, which is what makes
 "the turn is over" a reading rather than a guess. It lives at
 [herdr.dev](https://herdr.dev), where `brew install herdr` is one of the ways
@@ -378,8 +380,8 @@ dispatch run brief.md --on workshop --dir /srv/checkout --write
 
 Hosts, users, keys, ports, and jump hosts come from your own ssh config. Files
 cross with `scp -s`, so this machine needs OpenSSH 8.7 or later.
-dispatch adds `BatchMode=yes`, because a password prompt in a background run
-hangs forever.
+Dispatch adds `BatchMode=yes` to avoid password prompts and sets
+`ConnectTimeout=10`, overriding the connection timeout in your SSH config.
 
 **`dispatch` mode** is for a machine with a full install. The brief is copied
 over, with a `--schema` or `--image` file if the run has one, and handed to that
@@ -571,8 +573,8 @@ worker's turns come minutes apart, whether that is the brief run to the end, a
 the same session. Five minutes is the window any of those reuse, so the hour is
 paid for on every turn and never spent. Your own variables are laid over the
 shipped ones, an empty value takes one out, and `AGENT_DEPTH`,
-`DISPATCH_SESSION`, and `DISPATCH_RUN` are dispatch's own and cannot be set
-here.
+`DISPATCH_SESSION`, `DISPATCH_RUN`, and `DISPATCH_ANSWER_FILE` are reserved
+for dispatch.
 
 Metered key blanking empties the driver's listed credential variables in the
 environment the worker is launched with. That is all it does: which account a
@@ -609,6 +611,7 @@ One run is one directory under `~/.dispatch/runs/<run id>/`:
 | `out.json` | The deliverable of a `--schema` run, mirrored into `out.md`. |
 | `status.log` | The run's timeline: state changes, check-in verdicts, and what dispatch did when. |
 | `screen.log` | What was on the worker's screen, as far back as the substrate keeps it. |
+| `pr.url` | The pull request URL recorded by `dispatch link-pr` for a Codex Cloud run. |
 | `pane.log` | A headless worker's captured stdout and stderr. |
 | `worker.json` | A headless worker's launch state: the environment its home was opened with, the argv the CLI was started with, and the pid to look for. |
 | `worker.rc` | A headless worker's exit status, written by the relay that ran it. |
