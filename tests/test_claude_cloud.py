@@ -82,7 +82,7 @@ class ClaudeCloudTests(unittest.TestCase):
     def test_no_brief_is_sent_without_a_valid_session_link(self):
         for pasted in ("", "--help", "https://claude.ai/code", f"{LINK} --help", f"{LINK}/x",
                        f"https://claude.ai.example.com/code/{SESSION}", EOFError, KeyboardInterrupt):
-            with self.subTest(pasted=pasted), redirect_stderr(io.StringIO()) as errors:
+            with self.subTest(pasted=repr(pasted)), redirect_stderr(io.StringIO()) as errors:
                 self.launch.reset_mock()
                 self.prompt.side_effect = [pasted]
                 self.assertEqual(cli.run_verb(self.args), cli.EXIT_FAILED)

@@ -179,10 +179,9 @@ class TestDetection(FakeTmuxTestCase):
 
     def test_a_builder_means_the_binary_is_resolved_on_the_other_machine(self):
         """This machine's PATH says nothing about the one holding the panes."""
-        # A PATH with a python3 for the fake tmux's own shebang, and no tmux.
-        os.environ["PATH"] = str(Path(sys.executable).parent)
+        os.environ["PATH"] = str(self.root / "empty")
         substrate = get_substrate(
-            "tmux", command_builder=lambda argv: [str(self.bin / "tmux")] + argv[1:])
+            "tmux", command_builder=lambda argv: [sys.executable, str(self.bin / "tmux")] + argv[1:])
         self.assertEqual(substrate.binary, "tmux")
         self.assertEqual(substrate.version(), "tmux 3.4")
 
