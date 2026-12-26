@@ -350,9 +350,9 @@ class TestLanes(HerdrStubTestCase):
         sol = lanes.resolve_lane("sol@medium")
         with self.assertRaises(errors.DispatchError):
             drivers.validate_options(sol, records.RunOptions(dir=str(self.work), net=True))
-        with self.assertRaises(errors.DispatchError):
+        with self.assertRaisesRegex(errors.DispatchError, "--image is codex-only"):
             drivers.validate_options(lanes.resolve_lane("opus@high"),
-                                      records.RunOptions(dir=str(self.work), image="x.png"))
+                                      records.RunOptions(dir=str(self.work), image=str(self.brief)))
         with self.assertRaises(errors.DispatchError):
             drivers.validate_options(lanes.resolve_lane("grok@high"),
                                       records.RunOptions(dir=str(self.work), write=True))
@@ -503,7 +503,7 @@ class TestDefaults(HerdrStubTestCase):
         self.assertFalse(rec["background"])
         # Foreground runs carry the default check-in deadline too, so a worker
         # that ends its turn without a deliverable cannot hold the terminal
-        # forever (d799363).
+        # forever.
         self.assertEqual(rec["deadline_seconds"],
                          policy.parse_deadline(policy.policy().default_deadline))
         self.assertEqual(rec["cwd"], str(self.work))
@@ -1377,7 +1377,11 @@ class TestBackground(HerdrStubTestCase):
         self.assertEqual(finished["rc"], 0)
         self.assertEqual(finished["exit_command"], "/exit")
         self.assertIn("/exit", self.stub.typed())
-        self.assertIn(("workspace", rec["worker_group"]), self.stub.closed)
+        closed = ("workspace", rec["worker_group"])
+        deadline = time.time() + 5
+        while closed not in self.stub.closed and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertIn(closed, self.stub.closed)
         self.assertEqual((Path(rec["dir"]) / "out.md").read_text(), "final message")
 
     def test_a_shell_mode_watcher_does_not_start_in_the_machines_directory(self):
@@ -1415,7 +1419,7 @@ class TestBackground(HerdrStubTestCase):
         rec = self.only_record()
         log = Path(rec["dir"]) / "status.log"
         deadline = time.time() + 30
-        while time.time() < deadline and "CHECKIN" not in log.read_text():
+        while time.time() < deadline and "CHECKIN-EXTENDED" not in log.read_text():
             time.sleep(0.1)
         self.assertIn("working", log.read_text())
         self.assertIn("CHECKIN-EXTENDED", log.read_text())
@@ -1476,8 +1480,10 @@ class TestBackground(HerdrStubTestCase):
         handle = records.hold_run_lock(rec, "owner.lock")
         self.addCleanup(records.release_run_lock, handle)
         self.assertTrue(caps.run_is_watched(rec))
-        self.stub.finish_turn(rec["worker_id"])
-        self.assertEqual(len(caps.live_records(self.sweep())), 1)
+        sweep = self.sweep()
+        with patch.object(sweep, "reconcile", wraps=sweep.reconcile) as adopt:
+            self.assertEqual(len(caps.live_records(sweep)), 1)
+            adopt.assert_not_called()
         self.assertNotIn("/exit", self.stub.typed())
         self.assertEqual(records.load_record(rec["id"])["state"], "running")
 
@@ -2084,6 +2090,7 @@ class TestStatusLog(HerdrStubTestCase):
         code, output = self.capture_stdout("status")
         self.assertEqual(code, cli.EXIT_OK)
         self.assertIn("done", output)
+        self.assertRegex(output, r"\bhb \d+s\b")
 
     def test_status_flags_a_run_that_fell_back_to_typing(self):
         self.stub.errors["agent.start"] = {"code": "unsupported_agent_kind",
@@ -3960,9 +3967,7 @@ class TestWorkerStartup(HerdrStubTestCase):
         incidentally waits out a slow fork. That is not the guarantee under test
         here: nothing should be prompted until a worker actually exists.
         """
-        original = runner.ALIVE_PROBE_SECONDS
-        runner.ALIVE_PROBE_SECONDS = 0.0
-        self.addCleanup(setattr, runner, "ALIVE_PROBE_SECONDS", original)
+        self.enterContext(patch.object(runner.RunWrapper, "verify_alive", return_value=True))
 
     def test_the_brief_is_not_delivered_before_the_worker_forks(self):
         """A cold CLI takes seconds to fork. Typing the brief into that window
@@ -4570,8 +4575,16 @@ class TestHandBackDialog(HerdrStubTestCase):
 
     def test_a_trusted_claude_is_not_exited_before_it_reads_its_brief(self):
         self.stub.claude_trust_dialog = True
-        self.assertEqual(self.run_cli("run", "opus@high", str(self.brief)),
-                         cli.EXIT_OK)
+        self.stub.ready_status = "done"
+        self.stub.worker_polls = 6
+        detect = self.stub.detect_status
+
+        def stale_done(pane):
+            return "done" if pane.turn_polls > 3 else detect(pane)
+
+        with patch.object(self.stub, "detect_status", stale_done):
+            self.assertEqual(self.run_cli("run", "opus@high", str(self.brief)),
+                             cli.EXIT_OK)
         self.assertEqual(self.stub.exits_mid_turn, 0)
         self.assertEqual(self.stub.prompts,
                          [(Path(self.only_record()["dir"]) / "prompt.txt")
@@ -4754,9 +4767,9 @@ class TestDeliverableHonesty(HerdrStubTestCase):
         self.assertEqual(self.only_record()["state"], "done")
 
     def test_no_state_is_reported_while_the_worker_is_live(self):
-        original = records.HEARTBEAT_SECONDS
-        records.HEARTBEAT_SECONDS = 0          # beat on every poll
-        self.addCleanup(setattr, records, "HEARTBEAT_SECONDS", original)
+        original = runner.HEARTBEAT_SECONDS
+        runner.HEARTBEAT_SECONDS = 0          # beat on every poll
+        self.addCleanup(setattr, runner, "HEARTBEAT_SECONDS", original)
         self.stub.worker_polls = 4
         self.assertEqual(self.run_cli("run", str(self.brief)), cli.EXIT_OK)
         rec = self.only_record()
@@ -5014,7 +5027,7 @@ class TestAcceptanceRound1(HerdrStubTestCase):
                                             "message": "timed out"}
         self.stub.status_when_prompted = "working"
         with contextlib.redirect_stderr(io.StringIO()):
-            self.run_cli("run", str(self.brief))
+            self.run_cli("run", "opus@high", str(self.brief))
         rec = self.only_record()
         log = (Path(rec["dir"]) / "status.log").read_text()
         self.assertIn("not re-sending", log)
@@ -5063,6 +5076,7 @@ class TestAcceptanceRound1(HerdrStubTestCase):
         wrapper = self.wrapper_for(rec)
         (Path(rec["dir"]) / "out.md").write_text("stale", encoding="utf-8")
         wrapper._worked_since_prompt = False
+        wrapper._settled_since = time.time() - 3600
         self.assertFalse(wrapper.agent_turn_is_over("idle"))
 
     def test_done_is_still_the_fast_path(self):
@@ -5287,9 +5301,9 @@ class TestAcceptanceShouldFix(HerdrStubTestCase):
                          policy.parse_deadline(policy.policy().default_deadline))
 
     def test_no_heartbeat_after_the_exit_is_in_flight(self):
-        original = records.HEARTBEAT_SECONDS
-        records.HEARTBEAT_SECONDS = 0
-        self.addCleanup(setattr, records, "HEARTBEAT_SECONDS", original)
+        original = runner.HEARTBEAT_SECONDS
+        runner.HEARTBEAT_SECONDS = 0
+        self.addCleanup(setattr, runner, "HEARTBEAT_SECONDS", original)
         self.run_cli("run", str(self.brief))
         lines = (Path(self.only_record()["dir"]) / "status.log").read_text().splitlines()
         exit_at = [i for i, ln in enumerate(lines) if ln.startswith("EXIT-COMMAND")][0]
@@ -5457,7 +5471,7 @@ class TestInspectAttach(HerdrStubTestCase):
         aged["finished"] = time.strftime(
             "%Y-%m-%dT%H:%M:%SZ",
             time.gmtime(time.time() - cli.WATCH_RECENT_SECONDS - 600))
-        records.save_record(aged)
+        (Path(aged["dir"]) / "run.json").write_text(json.dumps(aged), encoding="utf-8")
         _, wall = self.capture_stdout("watch")
         self.assertIn(rec["id"], wall)
         self.assertIn("inspect", wall)

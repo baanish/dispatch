@@ -228,9 +228,11 @@ class TestTransportSelfHeal(HerdrTestCase):
 
     def test_the_repair_reaches_calls_that_are_not_the_handshake(self):
         """Every herdr call funnels through `call`, so every one is repairable."""
+        substrate = self.substrate()
+        substrate.check_protocol()
         self.stub.server_down = True
         self.fake_spawn(lambda: setattr(self.stub, "server_down", False))
-        worker = self.substrate().open("repair", cwd=str(self.root))
+        worker = substrate.open("repair", cwd=str(self.root))
         self.assertTrue(worker.id)
         self.assertEqual(len(self.spawns), 1)
 
@@ -870,7 +872,7 @@ class TestRcParsing(unittest.TestCase):
         self.assertIsNone(herdr.parse_rc_echo("% echo dispatch-rc-tok=$?\n", "tok"))
 
     def test_another_runs_marker_is_ignored(self):
-        screen = "dispatch-rc-other=1\ndispatch-rc-mine=0\n"
+        screen = "dispatch-rc-mine=0\ndispatch-rc-other=1\n"
         self.assertEqual(herdr.parse_rc_echo(screen, "mine"), 0)
 
     def test_the_last_answer_wins(self):
