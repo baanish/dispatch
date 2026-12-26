@@ -511,6 +511,20 @@ class TestDefaults(HerdrStubTestCase):
         self.assertEqual(argv[argv.index("-s") + 1], "read-only")
         self.assertEqual(argv[argv.index("-C") + 1], str(self.work))
 
+    def test_inputs_are_relative_to_the_caller_even_with_a_different_worker_dir(self):
+        (self.work / "extra").mkdir()
+        (self.work / "work").mkdir()
+        (self.work / "shot.png").touch()
+        (self.work / "schema.json").write_text("{}")
+        self.stub.reply = "{}"
+        self.assertEqual(self.run_cli("run", str(self.brief), "--dir", "work",
+                                      "--add-dir", "extra", "--image", "shot.png",
+                                      "--schema", "schema.json", "--write"), cli.EXIT_OK)
+        rec = self.only_record()
+        self.assertEqual(rec["schema"], str(self.work / "schema.json"))
+        self.assertIn(str(self.work / "shot.png"), rec["argv"])
+        self.assertIn(str(self.work / "extra"), rec["argv"])
+
     def test_the_pane_opens_in_the_runs_own_directory(self):
         self.run_cli("run", str(self.brief))
         self.assertEqual(self.stub.workspaces[0]["cwd"], str(self.work))

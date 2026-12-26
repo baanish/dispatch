@@ -257,6 +257,12 @@ def cmd_run(args):
         schema=args.schema or "", out=args.out or "", bg=args.bg,
         deadline=args.deadline or policy().default_deadline,
         image=args.image or "", expect_pr=args.expect_pr)
+    if machine is None:
+        opts.add_dirs = tuple(os.path.abspath(path) for path in opts.add_dirs)
+        if opts.schema:
+            opts.schema = os.path.abspath(opts.schema)
+        if opts.image:
+            opts.image = os.path.abspath(opts.image)
     validate_options(lane, opts if machine is None
                      else replace(opts, dir="", add_dirs=()))
     if not Path(brief).is_file():
