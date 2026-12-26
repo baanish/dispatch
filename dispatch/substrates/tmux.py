@@ -245,7 +245,7 @@ class TmuxSubstrate(Substrate):
         argv = self.build_command([self.binary] + [str(a) for a in args])
         try:
             done = subprocess.run(argv, stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True,
+                                  capture_output=True, encoding="utf-8", errors="replace",
                                   timeout=timeout, check=False)
         except subprocess.TimeoutExpired as exc:
             raise TmuxError(f"tmux {args[0]} did not return in {timeout}s; the "

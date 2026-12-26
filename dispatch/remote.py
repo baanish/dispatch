@@ -286,7 +286,8 @@ def run_ssh(machine, command, seconds=SSH_SECONDS, check=False):
 def run_program(machine, argv, seconds, check):
     """One ssh or scp invocation, with its failures turned into dispatch's."""
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=seconds)
+        proc = subprocess.run(argv, capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=seconds)
     except FileNotFoundError as exc:
         raise DispatchError(
             f"machine {machine.name}: {argv[0]} is not on PATH") from exc

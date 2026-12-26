@@ -624,6 +624,12 @@ class TestDoctor(ConfigTestCase):
         self.assertIn("claude not on PATH", report)
         self.assertIn("substrate: tmux", report)
 
+    def test_a_non_utf8_banner_does_not_abort_doctor(self):
+        ok, line = doctor.run_probe([sys.executable, "-c",
+                                     r"import os; os.write(1, b'ok\xff')"])
+        self.assertTrue(ok)
+        self.assertEqual(line, "ok\ufffd")
+
     def test_a_driver_with_a_login_probe_reports_what_the_probe_said(self):
         self.fake("codex")
         self.fake("claude")
