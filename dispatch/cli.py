@@ -481,7 +481,7 @@ def cmd_continue(args):
         # Checked and claimed in one step under the runs lock, so whichever
         # `continue` gets there first holds the home and the other sees its claim.
         with runs_lock():
-            holders = inspect_home_claimants(inspected.id, child["id"])
+            holders = inspect_home_claimants(inspected.id, child)
             closed = load_record(rec["id"]).get("inspect_worker") != inspected.id
             if not holders and not closed:
                 child["adopts_worker"] = inspected.id
@@ -1070,12 +1070,13 @@ def watch_single_run(args):
         lines = [f"{rec['id']}  {rec.get('lane', '?')}  {rec.get('state', '?')}"
                  + (f"  worker {rec['worker_id']}" if rec.get("worker_id") else "")]
         lines += tail_lines(Path(rec["dir"]) / "status.log", WATCH_LOG_LINES)
-        worker_id = rec.get("worker_id") or rec.get("inspect_worker")
+        worker_id, group = rec.get("worker_id"), rec.get("worker_group", "")
+        if rec.get("state") in policy().terminal_states and rec.get("inspect_worker"):
+            worker_id, group = rec["inspect_worker"], rec.get("inspect_group", "")
         if worker_id and substrate is not None \
                 and substrate.capabilities.can_read_screen:
             with contextlib.suppress(SubstrateError):
-                screen = substrate.read_screen(
-                    Worker(id=worker_id, group=rec.get("worker_group", "")))
+                screen = substrate.read_screen(Worker(id=worker_id, group=group))
                 if screen.strip():
                     lines.append("")
                     lines.append(f"-- {worker_id} --")
@@ -1519,17 +1520,19 @@ def inspect_worker_adopted(rec):
     worker_id = rec.get("inspect_worker")
     if not worker_id:
         return False
-    return bool(inspect_home_claimants(worker_id, rec.get("id")))
+    return bool(inspect_home_claimants(worker_id, rec))
 
 
-def inspect_home_claimants(worker_id, but_not=""):
+def inspect_home_claimants(worker_id, rec):
     """Live runs driving, or about to drive, this inspect home, oldest first.
 
     `adopts_worker` is the claim a `continue` writes the moment it has its own
     record, before the turn starts and `worker_id` says the same thing.
     """
     found = [other for other in all_records()
-             if other.get("id") != but_not
+             if other.get("id") != rec["id"]
+             and other.get("substrate") == rec.get("substrate")
+             and (other.get("machine") or "") == (rec.get("machine") or "")
              and worker_id in (other.get("worker_id"), other.get("adopts_worker"))
              and other.get("state") not in policy().terminal_states]
     return sorted(found, key=lambda r: (r.get("reserved_at") or 0, r.get("id", "")))
@@ -1640,7 +1643,7 @@ def close_inspect_worker(rec, substrate):
     # being closed.
     group = rec.get("inspect_group", "")
     with runs_lock():
-        claimants = inspect_home_claimants(worker_id, rec["id"])
+        claimants = inspect_home_claimants(worker_id, rec)
         if claimants:
             raise DispatchError(
                 f"{claimants[0]['id']} is running a turn in that home and closes "

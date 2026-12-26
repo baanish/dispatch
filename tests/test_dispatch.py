@@ -3301,6 +3301,15 @@ class TestWatch(HerdrStubTestCase):
         self.assertIn(f"-- {rec['worker_id']} --", output)
         self.assertIn("the worker said this", output)
 
+    def test_watch_reads_the_open_inspect_pane_after_the_worker_finished(self):
+        self.run_cli("run", str(self.brief))
+        rec = self.only_record()
+        self.assertEqual(self.run_cli("inspect", rec["id"], "--no-attach"), cli.EXIT_OK)
+        pane = records.load_record(rec["id"])["inspect_worker"]
+        self.stub.panes[pane].screen += "inspecting the result\n"
+        _, output = self.capture_stdout("watch", rec["id"])
+        self.assertIn("inspecting the result", output)
+
     def test_watching_takes_no_lock_and_never_drives_the_run(self):
         """Another process owns this run; a second authority over one pane is
         the race the whole verb exists to avoid."""
@@ -5334,6 +5343,15 @@ class TestInspectAttach(HerdrStubTestCase):
         _, output = self.capture_stdout("inspect", rec["id"])
         self.assertIn("the session is working", output)
         self.assertTrue(records.load_record(rec["id"])["inspect_worker"])
+
+    def test_inspect_ignores_pane_ids_from_other_machines_and_substrates(self):
+        rec = self.finished_run()
+        self.assertEqual(self.run_cli("inspect", rec["id"], "--no-attach"), cli.EXIT_OK)
+        pane = records.load_record(rec["id"])["inspect_worker"]
+        self.make_live_record(worker_id=pane, machine="box")
+        self.make_live_record(worker_id=pane, substrate="tmux")
+        self.assertEqual(self.run_cli("inspect", rec["id"], "--close"), cli.EXIT_OK)
+        self.assertIn(("pane", pane), self.stub.closed)
 
     def test_a_pane_a_continue_adopted_is_never_closed(self):
         """Its wrapper owns it now, including closing it."""
