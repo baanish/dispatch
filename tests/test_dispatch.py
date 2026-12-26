@@ -2720,6 +2720,13 @@ class TestAbort(HerdrStubTestCase):
         path.write_text('{"type":"object"}', encoding="utf-8")
         return path
 
+    def test_schema_failure_does_not_invent_repairs_or_hide_the_worker_error(self):
+        rec = self.make_live_record(schema=str(self.schema_file()), state="failed",
+                                    error="worker failed to start")
+        runner.finalize_schema(rec)
+        self.assertFalse(rec["schema_valid"])
+        self.assertEqual(rec["error"], "worker failed to start")
+
     def test_a_schema_run_asks_for_json_in_a_file(self):
         """exec's `--output-schema` is gone with exec; the contract is a prompt."""
         self.stub.reply = '{"finding": "ok"}'
