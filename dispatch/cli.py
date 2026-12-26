@@ -1734,6 +1734,11 @@ def smoke_test(lane_text):
     which is why `doctor` does not do it unasked.
     """
     lane_text = lane_text or default_lane()
+    lane = resolve_lane(lane_text)
+    if lane.cloud_env or lane.machine not in ("", remote.LOCAL):
+        print(f"\nsmoke\n  FAIL  {lane_text}  --smoke needs a local read-only lane. "
+              "Choose a lane without cloud_env or a remote machine.")
+        return False
     print(f"\nsmoke\n  running one small task on {lane_text} (a real model call)...")
     # Not tempfile.mkdtemp: on Windows its 0o700 directory admits only SYSTEM,
     # Administrators, and its owner, so one made from an elevated ssh session

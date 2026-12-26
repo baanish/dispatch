@@ -3180,6 +3180,14 @@ class TestDoctorSmoke(HerdrStubTestCase):
         self.assertIn("FAIL  sol@medium  failed", output)
         self.assertIn(f"dispatch wait {rec['id']}", output)
 
+    def test_smoke_skips_lanes_that_cannot_run_a_local_read_only_brief(self):
+        lane = lanes.resolve_lane("sol@medium")
+        for remote_lane in (replace(lane, cloud_env="env"), replace(lane, machine="vm")):
+            with patch.object(cli, "resolve_lane", return_value=remote_lane), \
+                    patch.object(cli, "cmd_run") as run:
+                self.assertFalse(cli.smoke_test(lane.name))
+                run.assert_not_called()
+
     def test_plain_doctor_never_starts_a_run(self):
         self.capture_stdout("doctor")
         self.assertEqual(records.all_records(), [])
